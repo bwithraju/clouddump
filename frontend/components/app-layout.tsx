@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Sidebar } from "@/components/sidebar";
 import { Header } from "@/components/header";
 
@@ -26,8 +27,15 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </main>
 
         {/* Minimal Clean Footer */}
-        <footer className="border-t border-gray-200/80 bg-white py-4 text-center text-xs text-gray-400 select-none">
-          CloudDump · Distributed Heterogeneous Cloud Storage Pool
+        <footer className="border-t border-gray-200/80 bg-white py-4 text-center text-xs text-gray-500 select-none flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4">
+          <span>CloudDump · Distributed Heterogeneous Cloud Storage Pool</span>
+          <span className="text-gray-300">·</span>
+          <Link
+            href="/privacy"
+            className="text-indigo-600 hover:text-indigo-800 hover:underline transition-colors"
+          >
+            Privacy Policy
+          </Link>
         </footer>
       </div>
     </div>

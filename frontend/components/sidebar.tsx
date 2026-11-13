@@ -44,7 +44,8 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   ];
 
   const secondaryItems = [
-    { name: "Health Telemetry", href: "/api/health", external: true, icon: ShieldCheck },
+    { name: "Privacy Policy", href: "/privacy", icon: ShieldCheck },
+    { name: "Health Telemetry", href: "/api/health", external: true, icon: Activity },
   ];
 
   const sidebarContent = (
@@ -115,20 +116,45 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
           <div className="space-y-1">
             {secondaryItems.map((item) => {
               const Icon = item.icon;
+              const isExternal = Boolean((item as { external?: boolean }).external);
+              const isActive = pathname === item.href;
+
+              if (isExternal) {
+                return (
+                  <a
+                    key={item.name}
+                    href={item.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-gray-50 hover:text-slate-900 transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Icon className="h-4 w-4 text-slate-400" />
+                      <span>{item.name}</span>
+                    </div>
+                    <ExternalLink className="h-3 w-3 text-slate-400" />
+                  </a>
+                );
+              }
+
               return (
-                <a
+                <Link
                   key={item.name}
                   href={item.href}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-gray-50 hover:text-slate-900 transition-colors"
+                  onClick={onCloseMobile}
+                  className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? "bg-indigo-50/80 text-indigo-700 font-semibold"
+                      : "text-slate-600 hover:bg-gray-50 hover:text-slate-900"
+                  }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <Icon className="h-4 w-4 text-slate-400" />
-                    <span>{item.name}</span>
-                  </div>
-                  <ExternalLink className="h-3 w-3 text-slate-400" />
-                </a>
+                  <Icon
+                    className={`h-4 w-4 ${
+                      isActive ? "text-indigo-600" : "text-slate-400"
+                    }`}
+                  />
+                  <span>{item.name}</span>
+                </Link>
               );
             })}
           </div>
