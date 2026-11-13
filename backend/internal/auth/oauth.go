@@ -82,9 +82,15 @@ func (c *GoogleOAuthConfig) IsConfigured() bool {
 }
 
 // AuthCodeURL produces the authorization URL directing the user to Google's consent screen.
-// offline access ensures Google returns a refresh token.
-func (c *GoogleOAuthConfig) AuthCodeURL(state string) string {
-	return c.oauthConfig.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.ApprovalForce)
+// offline access ensures Google returns a refresh token, and prompt=consent select_account
+// allows connecting multiple distinct accounts.
+func (c *GoogleOAuthConfig) AuthCodeURL(state string, opts ...oauth2.AuthCodeOption) string {
+	combinedOpts := []oauth2.AuthCodeOption{
+		oauth2.AccessTypeOffline,
+		oauth2.SetAuthURLParam("prompt", "consent select_account"),
+	}
+	combinedOpts = append(combinedOpts, opts...)
+	return c.oauthConfig.AuthCodeURL(state, combinedOpts...)
 }
 
 // ExchangeCode exchanges an authorization code for access and refresh tokens.

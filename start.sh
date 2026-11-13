@@ -5,6 +5,8 @@ set -e
 export PORT="${PORT:-8080}"
 export HOSTNAME="0.0.0.0"
 export ENVIRONMENT="${ENVIRONMENT:-production}"
+export FRONTEND_URL="${FRONTEND_URL:-https://clouddump.antideploy.app}"
+export ALLOWED_ORIGINS="${ALLOWED_ORIGINS:-https://clouddump.antideploy.app,http://localhost:3000}"
 export LOG_FORMAT="${LOG_FORMAT:-json}"
 export BACKEND_PORT="8081"
 

@@ -20,6 +20,7 @@ type StorageNodeRecord struct {
 	UserID            string    `json:"user_id" db:"user_id"`
 	Provider          string    `json:"provider" db:"provider"`
 	Name              string    `json:"name" db:"name"`
+	AccountEmail      string    `json:"account_email" db:"account_email"`
 	TotalCapacity     int64     `json:"total_capacity" db:"total_capacity"`
 	UsedCapacity      int64     `json:"used_capacity" db:"used_capacity"`
 	AvailableCapacity int64     `json:"available_capacity" db:"available_capacity"`

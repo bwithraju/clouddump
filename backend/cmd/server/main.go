@@ -90,36 +90,8 @@ func main() {
 		}
 	}
 
-	// 2. Initialize Storage Manager & Register Nodes
+	// 2. Initialize Storage Manager (Google Drive accounts are registered dynamically as nodes)
 	mgr := storage.NewStorageManager(storage.NewMaxAvailableStrategy())
-
-	nodeConfigs := []struct {
-		id       string
-		name     string
-		subDir   string
-		capacity int64
-	}{
-		{"node1", "Local Storage Node 1", "node1", 500 * 1024 * 1024},
-		{"node2", "Local Storage Node 2", "node2", 1024 * 1024 * 1024},
-		{"node3", "Local Storage Node 3", "node3", 2048 * 1024 * 1024},
-		{"node4", "Local Storage Node 4", "node4", 700 * 1024 * 1024},
-	}
-
-	for _, cfg := range nodeConfigs {
-		dir := filepath.Join(storageBase, cfg.subDir)
-		_ = os.MkdirAll(dir, 0755)
-		provider, err := providers.NewLocalStorageProvider(dir, cfg.capacity)
-		if err != nil {
-			log.Fatalf("Failed to initialize provider for %s: %v", cfg.id, err)
-		}
-		node, err := storage.NewStorageNode(cfg.id, cfg.name, provider)
-		if err != nil {
-			log.Fatalf("Failed to create storage node %s: %v", cfg.id, err)
-		}
-		if err := mgr.RegisterNode(node); err != nil {
-			log.Fatalf("Failed to register storage node %s: %v", cfg.id, err)
-		}
-	}
 
 	// 3. Initialize Database Repository (PostgreSQL if DATABASE_URL or DB_HOST is set, else in-memory)
 	var repo database.Repository
@@ -194,6 +166,66 @@ func main() {
 	oauthService := auth.NewOAuthService(googleOAuthConfig, repo.OAuthTokens())
 	oauthHandler := api.NewOAuthHandler(oauthService, mgr, repo, parallelUploader)
 	oauthHandler.SetAuthService(authService)
+
+	// 5b. Restore active Google Drive storage nodes from database into StorageManager
+	if repo.Nodes() != nil {
+		ctxInit, cancelInit := context.WithTimeout(context.Background(), 10*time.Second)
+		dbNodes, err := repo.Nodes().ListAllNodes(ctxInit)
+		cancelInit()
+		if err == nil {
+			for _, dbNode := range dbNodes {
+				// Purge obsolete local storage nodes from previous versions
+				if dbNode.Provider != "google_drive" {
+					log.Printf("[CloudDump] Removing obsolete non-Google-Drive node from database: %s (%s)", dbNode.ID, dbNode.Name)
+					_ = repo.Nodes().DeleteNode(context.Background(), dbNode.ID)
+					continue
+				}
+
+				tokKey := fmt.Sprintf("google_drive:%s", dbNode.ID)
+				client, err := oauthService.GetAuthenticatedClient(context.Background(), dbNode.UserID, tokKey)
+				if err != nil {
+					client, err = oauthService.GetAuthenticatedClient(context.Background(), dbNode.UserID, auth.ProviderGoogleDrive)
+				}
+
+				var driveProvider *providers.GoogleDriveProvider
+				if err == nil && client != nil {
+					driveProvider, err = providers.NewGoogleDriveProvider(providers.GoogleDriveConfig{Client: client})
+				}
+
+				if err != nil || driveProvider == nil {
+					log.Printf("[Warning] Google Drive node %s (%s) authorization offline: %v", dbNode.ID, dbNode.Name, err)
+					offlineProvider, _ := providers.NewGoogleDriveProvider(providers.GoogleDriveConfig{})
+					node, err := storage.NewStorageNode(dbNode.ID, dbNode.Name, offlineProvider)
+					if err == nil {
+						node.SetUserID(dbNode.UserID)
+						node.SetAccountEmail(dbNode.AccountEmail)
+						node.SetStatus(storage.NodeStatusOffline)
+						node.TotalCapacity = dbNode.TotalCapacity
+						node.UsedCapacity = dbNode.UsedCapacity
+						node.AvailableCapacity = dbNode.AvailableCapacity
+						_ = mgr.RegisterNode(node)
+					}
+					continue
+				}
+
+				node, err := storage.NewStorageNode(dbNode.ID, dbNode.Name, driveProvider)
+				if err != nil {
+					log.Printf("[Warning] Failed creating node %s: %v", dbNode.ID, err)
+					continue
+				}
+				node.SetUserID(dbNode.UserID)
+				node.SetAccountEmail(dbNode.AccountEmail)
+
+				// Probe fresh capacity
+				ctxProbe, cancelProbe := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = node.RefreshCapacity(ctxProbe)
+				cancelProbe()
+
+				_ = mgr.RegisterNode(node)
+				log.Printf("[CloudDump] Restored Google Drive storage node %s (%s) for user %s", node.ID, dbNode.AccountEmail, dbNode.UserID)
+			}
+		}
+	}
 
 	// 6. Initialize Redis / Background Job Queue & Workers
 	var jobQueue jobs.JobQueue

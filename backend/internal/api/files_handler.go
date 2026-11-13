@@ -151,6 +151,17 @@ func (h *FileHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Step 0: Verify that connected Google Drive storage nodes are online with sufficient capacity
+	poolStats := h.storageManager.GetPoolStatsForUser(ctx, userID)
+	if poolStats.OnlineNodes == 0 {
+		http.Error(w, "No Google Drive storage nodes are connected or online. Please connect at least one Google Drive account in Storage Nodes before uploading files.", http.StatusBadRequest)
+		return
+	}
+	if poolStats.AvailableCapacity < fileSize {
+		http.Error(w, fmt.Sprintf("insufficient Google Drive storage capacity: need %d bytes, but only %d bytes available in connected drives", fileSize, poolStats.AvailableCapacity), http.StatusInsufficientStorage)
+		return
+	}
+
 	// Step 1: Create initial file record in UPLOADING status
 	fileID := fmt.Sprintf("file_%d_%s", time.Now().UnixNano(), sanitizeID(filename))
 	totalChunks, err := chunks.CalculateTotalChunks(fileSize, h.defaultChunkSize)

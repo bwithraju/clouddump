@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -287,6 +288,114 @@ func (h *OAuthHandler) issueUserSessionCookie(w http.ResponseWriter, r *http.Req
 	return session
 }
 
+// Default production and development frontend base URLs.
+const (
+	DefaultProductionFrontendURL  = "https://clouddump.antideploy.app"
+	DefaultDevelopmentFrontendURL = "http://localhost:3000"
+)
+
+// isLocalhostAddress reports whether a host string is a loopback or local development host.
+func isLocalhostAddress(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	// Strip scheme if inadvertently included
+	if idx := strings.Index(h, "://"); idx != -1 {
+		h = h[idx+3:]
+	}
+	// Strip trailing path if present
+	if idx := strings.Index(h, "/"); idx != -1 {
+		h = h[:idx]
+	}
+	// Strip port if present
+	if strings.Contains(h, ":") {
+		if parsedHost, _, err := net.SplitHostPort(h); err == nil {
+			h = parsedHost
+		}
+	}
+	return h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "0.0.0.0" || h == "example.com" || strings.HasSuffix(h, ".local")
+}
+
+// isProductionRuntime reports whether the current server is executing in a production environment.
+func isProductionRuntime() bool {
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("ENVIRONMENT")))
+	if env == "production" || env == "prod" {
+		return true
+	}
+	nodeEnv := strings.ToLower(strings.TrimSpace(os.Getenv("NODE_ENV")))
+	if nodeEnv == "production" || nodeEnv == "prod" {
+		return true
+	}
+	if strings.ToLower(strings.TrimSpace(os.Getenv("COOKIE_SECURE"))) == "true" {
+		return true
+	}
+	for _, key := range []string{"GOOGLE_REDIRECT_URI", "GOOGLE_REDIRECT_URL", "APP_URL", "SITE_URL", "FRONTEND_URL"} {
+		v := strings.ToLower(os.Getenv(key))
+		if strings.Contains(v, "antideploy.app") {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveFrontendBaseURL determines the appropriate frontend base URL for OAuth browser redirects.
+// 1. Checks explicit environment configuration (FRONTEND_URL, APP_URL, SITE_URL, etc.).
+// 2. Extracts base origin from GOOGLE_REDIRECT_URI / GOOGLE_REDIRECT_URL if pointing to a remote host.
+// 3. Inspects the incoming HTTP request host and forwarding headers.
+// 4. In production environments, defaults strictly to DefaultProductionFrontendURL (never localhost).
+// 5. In local development environments, defaults to DefaultDevelopmentFrontendURL (http://localhost:3000).
+func (h *OAuthHandler) resolveFrontendBaseURL(r *http.Request) string {
+	isProd := isProductionRuntime()
+
+	// 1. Check explicit environment variables
+	for _, envKey := range []string{"FRONTEND_URL", "APP_URL", "SITE_URL", "NEXT_PUBLIC_APP_URL", "NEXT_PUBLIC_SITE_URL", "PUBLIC_URL"} {
+		if raw := strings.TrimSpace(os.Getenv(envKey)); raw != "" {
+			trimmed := strings.TrimRight(raw, "/")
+			// In production, guard against accidental localhost configurations
+			if isProd && isLocalhostAddress(trimmed) {
+				continue
+			}
+			return trimmed
+		}
+	}
+
+	// 2. Extract from configured Google OAuth redirect URL if available
+	for _, redirectKey := range []string{"GOOGLE_REDIRECT_URI", "GOOGLE_REDIRECT_URL"} {
+		if raw := strings.TrimSpace(os.Getenv(redirectKey)); raw != "" {
+			if u, err := url.Parse(raw); err == nil && u.Host != "" && !isLocalhostAddress(u.Host) {
+				scheme := u.Scheme
+				if scheme == "" {
+					scheme = "https"
+				}
+				return fmt.Sprintf("%s://%s", scheme, u.Host)
+			}
+		}
+	}
+
+	// 3. Inspect incoming HTTP request host and forwarding headers
+	if r != nil {
+		host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+		if host == "" {
+			host = strings.TrimSpace(r.Host)
+		}
+		if host != "" && !isLocalhostAddress(host) {
+			proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
+			if proto == "" {
+				if r.TLS != nil || isProd {
+					proto = "https"
+				} else {
+					proto = "http"
+				}
+			}
+			return fmt.Sprintf("%s://%s", proto, host)
+		}
+	}
+
+	// 4. Fallback based on runtime environment
+	if isProd {
+		return DefaultProductionFrontendURL
+	}
+	return DefaultDevelopmentFrontendURL
+}
+
 // CallbackRequest payload for POST /api/oauth/google/callback.
 type CallbackRequest struct {
 	Code  string `json:"code"`
@@ -297,11 +406,7 @@ type CallbackRequest struct {
 // 1. GET /api/oauth/google/callback (Browser OAuth 2.0 redirect from Google)
 // 2. POST /api/oauth/google/callback (Programmatic code exchange with JSON payload)
 func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
-	frontendURL := os.Getenv("FRONTEND_URL")
-	if frontendURL == "" {
-		frontendURL = "http://localhost:3000"
-	}
-	frontendURL = strings.TrimRight(frontendURL, "/")
+	frontendURL := h.resolveFrontendBaseURL(r)
 
 	// Case 1: Browser GET Redirect from Google
 	if r.Method == http.MethodGet {
@@ -332,7 +437,21 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := h.oauthService.SaveUserToken(r.Context(), resolvedUser.ID, auth.ProviderGoogleDrive, tok); err != nil {
+		gInfo, _ := h.fetchGoogleUserInfo(r.Context(), client)
+		accountEmail := ""
+		if gInfo != nil && gInfo.Email != "" {
+			accountEmail = strings.TrimSpace(strings.ToLower(gInfo.Email))
+		}
+		if accountEmail == "" {
+			accountEmail = resolvedUser.Email
+		}
+
+		nodeID := fmt.Sprintf("gdrive_%s", sanitizeID(accountEmail))
+		tokProvider := fmt.Sprintf("google_drive:%s", nodeID)
+
+		// Persist tokens both under primary provider and specific node provider
+		_ = h.oauthService.SaveUserToken(r.Context(), resolvedUser.ID, auth.ProviderGoogleDrive, tok)
+		if err := h.oauthService.SaveUserToken(r.Context(), resolvedUser.ID, tokProvider, tok); err != nil {
 			http.Redirect(w, r, fmt.Sprintf("%s/nodes?gdrive_error=%s", frontendURL, url.QueryEscape(err.Error())), http.StatusTemporaryRedirect)
 			return
 		}
@@ -340,35 +459,60 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		// Issue session cookie so browser is authenticated as resolvedUser
 		h.issueUserSessionCookie(w, r, resolvedUser.ID)
 
-		// Auto-register a default Google Drive storage node if none exists yet for this user
-		nodeID := fmt.Sprintf("gdrive_%s", sanitizeID(resolvedUser.ID))
-		if existing, err := h.storageManager.GetNode(nodeID); err != nil || existing == nil {
-			if driveClient, err := h.oauthService.GetAuthenticatedClient(r.Context(), resolvedUser.ID, auth.ProviderGoogleDrive); err == nil {
-				if driveProvider, err := providers.NewGoogleDriveProvider(providers.GoogleDriveConfig{Client: driveClient}); err == nil {
-					if node, err := storage.NewStorageNode(nodeID, "Google Drive Node", driveProvider); err == nil {
-						node.SetUserID(resolvedUser.ID)
-						_ = h.storageManager.RegisterNode(node)
-						totCap, _ := driveProvider.GetTotalCapacity(r.Context())
-						availCap, _ := driveProvider.GetAvailableCapacity(r.Context())
-						now := time.Now().UTC()
-						_ = h.repo.Nodes().CreateNode(r.Context(), &database.StorageNodeRecord{
-							ID:                node.ID,
-							UserID:            resolvedUser.ID,
-							Provider:          "google_drive",
-							Name:              node.Name,
-							TotalCapacity:     totCap,
-							UsedCapacity:      totCap - availCap,
-							AvailableCapacity: availCap,
-							Status:            string(storage.NodeStatusOnline),
-							CreatedAt:         now,
-							UpdatedAt:         now,
-						})
-					}
+		// Register or refresh Google Drive storage node
+		driveClient, _ := h.oauthService.GetAuthenticatedClient(r.Context(), resolvedUser.ID, tokProvider)
+		if driveClient == nil {
+			driveClient = client
+		}
+		driveProvider, err := providers.NewGoogleDriveProvider(providers.GoogleDriveConfig{
+			Client:     driveClient,
+			APIBaseURL: defaultDriveAPIBase,
+		})
+		if err == nil {
+			totCap, _ := driveProvider.GetTotalCapacity(r.Context())
+			availCap, _ := driveProvider.GetAvailableCapacity(r.Context())
+			usedCap := totCap - availCap
+			if usedCap < 0 {
+				usedCap = 0
+			}
+
+			if existing, getErr := h.storageManager.GetNode(nodeID); getErr == nil && existing != nil {
+				existing.SetProvider(driveProvider)
+				existing.SetStatus(storage.NodeStatusOnline)
+				existing.SetAccountEmail(accountEmail)
+				existing.TotalCapacity = totCap
+				existing.AvailableCapacity = availCap
+				existing.UsedCapacity = usedCap
+				existing.LastHealthCheck = time.Now().UTC()
+			} else {
+				nodeName := accountEmail
+				if node, err := storage.NewStorageNode(nodeID, nodeName, driveProvider); err == nil {
+					node.SetUserID(resolvedUser.ID)
+					node.SetAccountEmail(accountEmail)
+					node.TotalCapacity = totCap
+					node.AvailableCapacity = availCap
+					node.UsedCapacity = usedCap
+					_ = h.storageManager.RegisterNode(node)
 				}
 			}
+
+			now := time.Now().UTC()
+			_ = h.repo.Nodes().CreateNode(r.Context(), &database.StorageNodeRecord{
+				ID:                nodeID,
+				UserID:            resolvedUser.ID,
+				Provider:          "google_drive",
+				Name:              accountEmail,
+				AccountEmail:      accountEmail,
+				TotalCapacity:     totCap,
+				UsedCapacity:      usedCap,
+				AvailableCapacity: availCap,
+				Status:            string(storage.NodeStatusOnline),
+				CreatedAt:         now,
+				UpdatedAt:         now,
+			})
 		}
 
-		http.Redirect(w, r, fmt.Sprintf("%s/nodes?gdrive=connected", frontendURL), http.StatusTemporaryRedirect)
+		http.Redirect(w, r, fmt.Sprintf("%s/nodes?gdrive=connected&gdrive_node=connected&account=%s", frontendURL, url.QueryEscape(accountEmail)), http.StatusTemporaryRedirect)
 		return
 	}
 
@@ -403,7 +547,20 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := h.oauthService.SaveUserToken(r.Context(), resolvedUser.ID, auth.ProviderGoogleDrive, tok); err != nil {
+		gInfo, _ := h.fetchGoogleUserInfo(r.Context(), client)
+		accountEmail := ""
+		if gInfo != nil && gInfo.Email != "" {
+			accountEmail = strings.TrimSpace(strings.ToLower(gInfo.Email))
+		}
+		if accountEmail == "" {
+			accountEmail = resolvedUser.Email
+		}
+
+		nodeID := fmt.Sprintf("gdrive_%s", sanitizeID(accountEmail))
+		tokProvider := fmt.Sprintf("google_drive:%s", nodeID)
+
+		_ = h.oauthService.SaveUserToken(r.Context(), resolvedUser.ID, auth.ProviderGoogleDrive, tok)
+		if err := h.oauthService.SaveUserToken(r.Context(), resolvedUser.ID, tokProvider, tok); err != nil {
 			http.Error(w, fmt.Sprintf("failed to save token: %v", err), http.StatusInternalServerError)
 			return
 		}
@@ -414,15 +571,74 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			sessionToken = session.Token
 		}
 
+		// Register or refresh Google Drive storage node
+		driveClient, _ := h.oauthService.GetAuthenticatedClient(r.Context(), resolvedUser.ID, tokProvider)
+		if driveClient == nil {
+			driveClient = client
+		}
+		var totCap, availCap, usedCap int64
+		driveProvider, err := providers.NewGoogleDriveProvider(providers.GoogleDriveConfig{
+			Client:     driveClient,
+			APIBaseURL: defaultDriveAPIBase,
+		})
+		if err == nil {
+			totCap, _ = driveProvider.GetTotalCapacity(r.Context())
+			availCap, _ = driveProvider.GetAvailableCapacity(r.Context())
+			usedCap = totCap - availCap
+			if usedCap < 0 {
+				usedCap = 0
+			}
+
+			if existing, getErr := h.storageManager.GetNode(nodeID); getErr == nil && existing != nil {
+				existing.SetProvider(driveProvider)
+				existing.SetStatus(storage.NodeStatusOnline)
+				existing.SetAccountEmail(accountEmail)
+				existing.TotalCapacity = totCap
+				existing.AvailableCapacity = availCap
+				existing.UsedCapacity = usedCap
+				existing.LastHealthCheck = time.Now().UTC()
+			} else {
+				nodeName := accountEmail
+				if node, err := storage.NewStorageNode(nodeID, nodeName, driveProvider); err == nil {
+					node.SetUserID(resolvedUser.ID)
+					node.SetAccountEmail(accountEmail)
+					node.TotalCapacity = totCap
+					node.AvailableCapacity = availCap
+					node.UsedCapacity = usedCap
+					_ = h.storageManager.RegisterNode(node)
+				}
+			}
+
+			now := time.Now().UTC()
+			_ = h.repo.Nodes().CreateNode(r.Context(), &database.StorageNodeRecord{
+				ID:                nodeID,
+				UserID:            resolvedUser.ID,
+				Provider:          "google_drive",
+				Name:              accountEmail,
+				AccountEmail:      accountEmail,
+				TotalCapacity:     totCap,
+				UsedCapacity:      usedCap,
+				AvailableCapacity: availCap,
+				Status:            string(storage.NodeStatusOnline),
+				CreatedAt:         now,
+				UpdatedAt:         now,
+			})
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"status":     "CONNECTED",
-			"provider":   auth.ProviderGoogleDrive,
-			"user_id":    resolvedUser.ID,
-			"email":      resolvedUser.Email,
-			"expires_at": tok.Expiry,
-			"token":      sessionToken,
+			"status":             "CONNECTED",
+			"provider":           auth.ProviderGoogleDrive,
+			"node_id":            nodeID,
+			"user_id":            resolvedUser.ID,
+			"email":              resolvedUser.Email,
+			"account_email":      accountEmail,
+			"total_capacity":     totCap,
+			"used_capacity":      usedCap,
+			"available_capacity": availCap,
+			"expires_at":         tok.Expiry,
+			"token":              sessionToken,
 		})
 		return
 	}
@@ -538,8 +754,9 @@ func (h *OAuthHandler) CreateDriveNode(w http.ResponseWriter, r *http.Request) {
 
 	// 2. Instantiate GoogleDriveProvider
 	driveProvider, err := providers.NewGoogleDriveProvider(providers.GoogleDriveConfig{
-		Client:   client,
-		FolderID: req.FolderID,
+		Client:     client,
+		FolderID:   req.FolderID,
+		APIBaseURL: defaultDriveAPIBase,
 	})
 	if err != nil {
 		http.Error(w, fmt.Sprintf("failed creating drive provider: %v", err), http.StatusInternalServerError)
@@ -639,7 +856,14 @@ func (h *OAuthHandler) ListDriveFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, err := h.oauthService.GetAuthenticatedClient(ctx, userID, auth.ProviderGoogleDrive)
+	tokProvider := auth.ProviderGoogleDrive
+	if nodeID := r.URL.Query().Get("node_id"); nodeID != "" {
+		tokProvider = fmt.Sprintf("google_drive:%s", nodeID)
+	}
+	client, err := h.oauthService.GetAuthenticatedClient(ctx, userID, tokProvider)
+	if err != nil {
+		client, err = h.oauthService.GetAuthenticatedClient(ctx, userID, auth.ProviderGoogleDrive)
+	}
 	if err != nil {
 		if errors.Is(err, auth.ErrOAuthTokenNotFound) {
 			http.Error(w, "Google Drive account is not authorized. Please link account via OAuth first.", http.StatusUnauthorized)
@@ -736,6 +960,7 @@ func (h *OAuthHandler) ListDriveFiles(w http.ResponseWriter, r *http.Request) {
 // ImportDriveFileRequest payload for POST /api/oauth/google/import.
 type ImportDriveFileRequest struct {
 	FileID            string `json:"file_id"`
+	NodeID            string `json:"node_id,omitempty"`
 	Filename          string `json:"filename,omitempty"`
 	ReplicationFactor int    `json:"replication_factor,omitempty"`
 }
@@ -772,7 +997,16 @@ func (h *OAuthHandler) ImportDriveFile(w http.ResponseWriter, r *http.Request) {
 		repFactor = 1
 	}
 
-	client, err := h.oauthService.GetAuthenticatedClient(ctx, userID, auth.ProviderGoogleDrive)
+	tokProvider := auth.ProviderGoogleDrive
+	if req.NodeID != "" {
+		tokProvider = fmt.Sprintf("google_drive:%s", req.NodeID)
+	} else if nodeIDParam := r.URL.Query().Get("node_id"); nodeIDParam != "" {
+		tokProvider = fmt.Sprintf("google_drive:%s", nodeIDParam)
+	}
+	client, err := h.oauthService.GetAuthenticatedClient(ctx, userID, tokProvider)
+	if err != nil {
+		client, err = h.oauthService.GetAuthenticatedClient(ctx, userID, auth.ProviderGoogleDrive)
+	}
 	if err != nil {
 		if errors.Is(err, auth.ErrOAuthTokenNotFound) {
 			http.Error(w, "Google Drive account is not authorized. Link account via OAuth first.", http.StatusUnauthorized)

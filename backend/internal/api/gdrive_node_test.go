@@ -793,3 +793,234 @@ func TestGDrive_OAuthUserResolution_UnauthenticatedGraceful(t *testing.T) {
 		t.Fatalf("expected gdrive_error with authentication_required, got: %s", loc)
 	}
 }
+
+// 9. Test Multi-Account Google Drive Node Registration & Management
+func TestGDrive_MultiAccount_IndependentNodes(t *testing.T) {
+	env := setupGDriveTestEnvironment(t)
+	defer env.gdriveServer.Close()
+	SetDriveAPIBaseURLForTest(env.gdriveServer.URL)
+	ctx := context.Background()
+
+	// 1. Create authenticated user
+	owner := &database.User{
+		ID:        "usr_multi_owner_101",
+		Email:     "owner@example.com",
+		Name:      "Owner",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	_ = env.repo.Users().CreateUser(ctx, owner)
+	session, _ := env.authService.CreateSessionForUser(owner.ID)
+
+	// 2. Connect First Google Drive Account (drive1@example.com)
+	SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=drive1@example.com", env.gdriveServer.URL))
+	req1 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code_1&state=%s:1", owner.ID), nil)
+	req1.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
+	rec1 := httptest.NewRecorder()
+	env.router.ServeHTTP(rec1, req1)
+
+	if rec1.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("account 1: expected 307 redirect, got %d", rec1.Code)
+	}
+	loc1 := rec1.Header().Get("Location")
+	if !strings.Contains(loc1, "gdrive_node=connected") || !strings.Contains(loc1, "drive1%40example.com") {
+		t.Fatalf("account 1: unexpected redirect URL: %s", loc1)
+	}
+
+	// 3. Connect Second Google Drive Account (drive2@example.com)
+	SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=drive2@example.com", env.gdriveServer.URL))
+	req2 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code_2&state=%s:2", owner.ID), nil)
+	req2.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
+	rec2 := httptest.NewRecorder()
+	env.router.ServeHTTP(rec2, req2)
+
+	if rec2.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("account 2: expected 307 redirect, got %d", rec2.Code)
+	}
+	loc2 := rec2.Header().Get("Location")
+	if !strings.Contains(loc2, "gdrive_node=connected") || !strings.Contains(loc2, "drive2%40example.com") {
+		t.Fatalf("account 2: unexpected redirect URL: %s", loc2)
+	}
+
+	// 4. Verify both nodes appear independently in GET /api/nodes
+	listReq := httptest.NewRequest(http.MethodGet, "/api/nodes", nil)
+	listReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
+	listRec := httptest.NewRecorder()
+	env.router.ServeHTTP(listRec, listReq)
+
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from GET /api/nodes, got %d: %s", listRec.Code, listRec.Body.String())
+	}
+
+	var nodes []storage.NodeStats
+	if err := json.NewDecoder(listRec.Body).Decode(&nodes); err != nil {
+		t.Fatalf("failed decoding nodes: %v", err)
+	}
+
+	if len(nodes) < 2 {
+		t.Fatalf("expected at least 2 independent Google Drive nodes, got %d", len(nodes))
+	}
+
+	found1 := false
+	found2 := false
+	var node1ID, node2ID string
+	for _, n := range nodes {
+		if strings.Contains(n.AccountEmail, "drive1@example.com") || strings.Contains(n.Name, "drive1@example.com") {
+			found1 = true
+			node1ID = n.ID
+		}
+		if strings.Contains(n.AccountEmail, "drive2@example.com") || strings.Contains(n.Name, "drive2@example.com") {
+			found2 = true
+			node2ID = n.ID
+		}
+	}
+
+	if !found1 || !found2 {
+		t.Fatalf("expected both drive1@example.com and drive2@example.com to be registered as independent nodes. Found1: %v, Found2: %v", found1, found2)
+	}
+	if node1ID == node2ID {
+		t.Fatalf("node IDs must be unique! Node1: %s, Node2: %s", node1ID, node2ID)
+	}
+
+	// 5. Verify Check Health Endpoint on Node 1: POST /api/nodes/{id}/health
+	healthReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/nodes/%s/health", node1ID), nil)
+	healthReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
+	healthRec := httptest.NewRecorder()
+	env.router.ServeHTTP(healthRec, healthReq)
+	if healthRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from node health check, got %d: %s", healthRec.Code, healthRec.Body.String())
+	}
+
+	// 6. Verify Disconnecting Node 1 removes it while keeping Node 2: DELETE /api/nodes/{id}
+	delReq := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/nodes/%s", node1ID), nil)
+	delReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
+	delRec := httptest.NewRecorder()
+	env.router.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from delete node, got %d: %s", delRec.Code, delRec.Body.String())
+	}
+
+	// Verify Node 1 is gone from storage manager and Node 2 remains
+	_, err := env.storageManager.GetNode(node1ID)
+	if err == nil {
+		t.Fatalf("expected node 1 to be removed from storage manager")
+	}
+	node2, err := env.storageManager.GetNode(node2ID)
+	if err != nil || node2 == nil {
+		t.Fatalf("expected node 2 to remain active in storage manager: %v", err)
+	}
+}
+
+// 8. Test OAuth Redirect URL Resolution (Production vs Development)
+func TestOAuth_RedirectURLs_ProductionVsDevelopment(t *testing.T) {
+	env := setupGDriveTestEnvironment(t)
+	defer env.gdriveServer.Close()
+
+	ctx := context.Background()
+	user, session, err := env.authService.Register(ctx, "redirect_tester@example.com", "password123", "Tester")
+	if err != nil {
+		t.Fatalf("failed registering user: %v", err)
+	}
+
+	t.Run("Production Defaults to Antideploy and Never Localhost", func(t *testing.T) {
+		t.Setenv("ENVIRONMENT", "production")
+		t.Setenv("FRONTEND_URL", "")
+		t.Setenv("APP_URL", "")
+		t.Setenv("GOOGLE_REDIRECT_URI", "")
+
+		SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=prod_user@example.com", env.gdriveServer.URL))
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s:1", user.ID), nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusTemporaryRedirect {
+			t.Fatalf("expected 307 redirect, got %d", rec.Code)
+		}
+		loc := rec.Header().Get("Location")
+		if strings.Contains(loc, "localhost") {
+			t.Fatalf("production redirect must NEVER contain localhost, got: %s", loc)
+		}
+		if !strings.HasPrefix(loc, "https://clouddump.antideploy.app/nodes") {
+			t.Fatalf("expected redirect starting with https://clouddump.antideploy.app/nodes, got: %s", loc)
+		}
+		if !strings.Contains(loc, "gdrive=connected") {
+			t.Fatalf("expected redirect to include gdrive=connected, got: %s", loc)
+		}
+	})
+
+	t.Run("Production Overrides Accidental Localhost In FrontEnd URL", func(t *testing.T) {
+		t.Setenv("ENVIRONMENT", "production")
+		t.Setenv("FRONTEND_URL", "http://localhost:3000") // Accidental dev setting in prod
+		t.Setenv("GOOGLE_REDIRECT_URI", "https://clouddump.antideploy.app/api/oauth/google/callback")
+
+		SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=override_user@example.com", env.gdriveServer.URL))
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s:2", user.ID), nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, req)
+
+		loc := rec.Header().Get("Location")
+		if strings.Contains(loc, "localhost") {
+			t.Fatalf("production redirect must guard against localhost, got: %s", loc)
+		}
+		if !strings.HasPrefix(loc, "https://clouddump.antideploy.app/nodes") {
+			t.Fatalf("expected redirect to https://clouddump.antideploy.app/nodes, got: %s", loc)
+		}
+	})
+
+	t.Run("Development Defaults to Localhost 3000", func(t *testing.T) {
+		t.Setenv("ENVIRONMENT", "development")
+		t.Setenv("FRONTEND_URL", "")
+		t.Setenv("APP_URL", "")
+		t.Setenv("GOOGLE_REDIRECT_URI", "http://localhost:8080/api/oauth/google/callback")
+
+		SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=dev_user@example.com", env.gdriveServer.URL))
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s:3", user.ID), nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, req)
+
+		loc := rec.Header().Get("Location")
+		if !strings.HasPrefix(loc, "http://localhost:3000/nodes") {
+			t.Fatalf("development redirect must default to http://localhost:3000/nodes, got: %s", loc)
+		}
+	})
+
+	t.Run("Custom Domain Precedence", func(t *testing.T) {
+		t.Setenv("ENVIRONMENT", "production")
+		t.Setenv("FRONTEND_URL", "https://custom.clouddump.com")
+
+		SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=custom_user@example.com", env.gdriveServer.URL))
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s:4", user.ID), nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, req)
+
+		loc := rec.Header().Get("Location")
+		if !strings.HasPrefix(loc, "https://custom.clouddump.com/nodes") {
+			t.Fatalf("expected custom domain redirect, got: %s", loc)
+		}
+	})
+
+	t.Run("Production Error Redirect Never Localhost", func(t *testing.T) {
+		t.Setenv("ENVIRONMENT", "production")
+		t.Setenv("FRONTEND_URL", "")
+
+		// Call without code (missing authorization code error)
+		req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback", nil)
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusTemporaryRedirect {
+			t.Fatalf("expected 307 redirect, got %d", rec.Code)
+		}
+		loc := rec.Header().Get("Location")
+		if strings.Contains(loc, "localhost") {
+			t.Fatalf("production error redirect must NEVER contain localhost, got: %s", loc)
+		}
+		if !strings.HasPrefix(loc, "https://clouddump.antideploy.app/nodes?gdrive_error=missing_authorization_code") {
+			t.Fatalf("expected error redirect to https://clouddump.antideploy.app/nodes?gdrive_error=..., got: %s", loc)
+		}
+	})
+}

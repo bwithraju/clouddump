@@ -144,6 +144,11 @@ func (m *StorageManager) GetPoolStatsForUser(ctx context.Context, userID string)
 
 // SelectNodeForChunk selects a suitable storage node based on current capacity and allocation strategy.
 func (m *StorageManager) SelectNodeForChunk(chunkSize int64, excludedNodeIDs ...string) (*StorageNode, error) {
+	return m.SelectNodeForChunkForUser("", chunkSize, excludedNodeIDs...)
+}
+
+// SelectNodeForChunkForUser selects a suitable storage node accessible by a specific user.
+func (m *StorageManager) SelectNodeForChunkForUser(userID string, chunkSize int64, excludedNodeIDs ...string) (*StorageNode, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -152,16 +157,33 @@ func (m *StorageManager) SelectNodeForChunk(chunkSize int64, excludedNodeIDs ...
 		excluded[id] = true
 	}
 
-	nodes := make([]*StorageNode, 0, len(m.nodes))
+	var userNodes []*StorageNode
+	var allNodes []*StorageNode
 	for _, n := range m.nodes {
-		nodes = append(nodes, n)
+		allNodes = append(allNodes, n)
+		if userID != "" && (n.UserID == userID || n.UserID == "") {
+			userNodes = append(userNodes, n)
+		}
 	}
 
-	return m.strategy.SelectNode(nodes, chunkSize, excluded)
+	candidateNodes := allNodes
+	if userID != "" && len(userNodes) > 0 {
+		candidateNodes = userNodes
+	} else if userID != "" && len(userNodes) == 0 {
+		// User has no connected storage nodes
+		return nil, ErrNoAvailableNodes
+	}
+
+	return m.strategy.SelectNode(candidateNodes, chunkSize, excluded)
 }
 
 // AllocateAndReserveNode atomically selects a node and reserves the chunk capacity.
 func (m *StorageManager) AllocateAndReserveNode(chunkSize int64, excludedNodeIDs ...string) (*StorageNode, error) {
+	return m.AllocateAndReserveNodeForUser("", chunkSize, excludedNodeIDs...)
+}
+
+// AllocateAndReserveNodeForUser atomically selects a node for the user and reserves chunk capacity.
+func (m *StorageManager) AllocateAndReserveNodeForUser(userID string, chunkSize int64, excludedNodeIDs ...string) (*StorageNode, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -170,12 +192,23 @@ func (m *StorageManager) AllocateAndReserveNode(chunkSize int64, excludedNodeIDs
 		excluded[id] = true
 	}
 
-	nodes := make([]*StorageNode, 0, len(m.nodes))
+	var userNodes []*StorageNode
+	var allNodes []*StorageNode
 	for _, n := range m.nodes {
-		nodes = append(nodes, n)
+		allNodes = append(allNodes, n)
+		if userID != "" && (n.UserID == userID || n.UserID == "") {
+			userNodes = append(userNodes, n)
+		}
 	}
 
-	selected, err := m.strategy.SelectNode(nodes, chunkSize, excluded)
+	candidateNodes := allNodes
+	if userID != "" && len(userNodes) > 0 {
+		candidateNodes = userNodes
+	} else if userID != "" && len(userNodes) == 0 {
+		return nil, ErrNoAvailableNodes
+	}
+
+	selected, err := m.strategy.SelectNode(candidateNodes, chunkSize, excluded)
 	if err != nil {
 		return nil, err
 	}

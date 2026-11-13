@@ -28,9 +28,11 @@ import { useQueryClient } from "@tanstack/react-query";
 interface GDriveBrowserModalProps {
   isOpen: boolean;
   onClose: () => void;
+  nodeId?: string;
+  accountEmail?: string;
 }
 
-export function GDriveBrowserModal({ isOpen, onClose }: GDriveBrowserModalProps) {
+export function GDriveBrowserModal({ isOpen, onClose, nodeId, accountEmail }: GDriveBrowserModalProps) {
   const queryClient = useQueryClient();
   const [files, setFiles] = React.useState<DriveFileItem[]>([]);
   const [isLoading, setIsLoading] = React.useState(false);
@@ -48,14 +50,14 @@ export function GDriveBrowserModal({ isOpen, onClose }: GDriveBrowserModalProps)
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchGoogleDriveFiles(query.trim() || undefined);
+      const res = await fetchGoogleDriveFiles(query.trim() || undefined, undefined, nodeId);
       setFiles(res.files || []);
     } catch (err: any) {
       setErrorMsg(err.message || "Failed to load files from Google Drive.");
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [nodeId]);
 
   React.useEffect(() => {
     if (isOpen) {
@@ -84,7 +86,7 @@ export function GDriveBrowserModal({ isOpen, onClose }: GDriveBrowserModalProps)
     setImportingId(file.id);
     setErrorMsg(null);
     try {
-      const res = await importGoogleDriveFile(file.id, file.name);
+      const res = await importGoogleDriveFile(file.id, file.name, 1, nodeId);
       setImportedFiles((prev) => ({ ...prev, [file.id]: res.id }));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["files"] }),
@@ -131,12 +133,17 @@ export function GDriveBrowserModal({ isOpen, onClose }: GDriveBrowserModalProps)
               <div>
                 <h2 id="gdrive-browser-title" className="text-base font-bold text-slate-900 flex items-center gap-2">
                   Browse Google Drive
+                  {accountEmail && (
+                    <span className="text-xs font-normal text-gray-500 font-mono">({accountEmail})</span>
+                  )}
                   <Badge variant="outline" className="text-[10px] text-indigo-700 border-indigo-200 bg-indigo-50">
                     Drive API v3
                   </Badge>
                 </h2>
                 <p className="text-xs text-gray-500">
-                  Browse and import remote files from your connected Google Drive into the distributed storage pool.
+                  {accountEmail
+                    ? `Browsing remote files from ${accountEmail} for import into CloudDump.`
+                    : "Browse and import remote files from your connected Google Drive into the distributed storage pool."}
                 </p>
               </div>
             </div>

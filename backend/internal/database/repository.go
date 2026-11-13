@@ -154,14 +154,26 @@ type postgresNodeRepo struct{ db *sql.DB }
 
 func (r *postgresNodeRepo) CreateNode(ctx context.Context, node *StorageNodeRecord) error {
 	query := `
-		INSERT INTO storage_nodes (id, user_id, provider, name, total_capacity, used_capacity, available_capacity, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO storage_nodes (id, user_id, provider, name, account_email, total_capacity, used_capacity, available_capacity, status, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		ON CONFLICT (id) DO UPDATE SET
+			user_id = EXCLUDED.user_id,
+			provider = EXCLUDED.provider,
+			name = EXCLUDED.name,
+			account_email = EXCLUDED.account_email,
+			total_capacity = EXCLUDED.total_capacity,
+			used_capacity = EXCLUDED.used_capacity,
+			available_capacity = EXCLUDED.available_capacity,
+			status = EXCLUDED.status,
+			updated_at = EXCLUDED.updated_at
 	`
 	now := time.Now().UTC()
-	node.CreatedAt = now
+	if node.CreatedAt.IsZero() {
+		node.CreatedAt = now
+	}
 	node.UpdatedAt = now
 	_, err := r.db.ExecContext(ctx, query,
-		node.ID, node.UserID, node.Provider, node.Name,
+		node.ID, node.UserID, node.Provider, node.Name, node.AccountEmail,
 		node.TotalCapacity, node.UsedCapacity, node.AvailableCapacity,
 		node.Status, node.CreatedAt, node.UpdatedAt)
 	return err
@@ -169,12 +181,12 @@ func (r *postgresNodeRepo) CreateNode(ctx context.Context, node *StorageNodeReco
 
 func (r *postgresNodeRepo) GetNode(ctx context.Context, id string) (*StorageNodeRecord, error) {
 	query := `
-		SELECT id, user_id, provider, name, total_capacity, used_capacity, available_capacity, status, created_at, updated_at
+		SELECT id, user_id, provider, name, COALESCE(account_email, ''), total_capacity, used_capacity, available_capacity, status, created_at, updated_at
 		FROM storage_nodes WHERE id = $1
 	`
 	row := r.db.QueryRowContext(ctx, query, id)
 	var n StorageNodeRecord
-	if err := row.Scan(&n.ID, &n.UserID, &n.Provider, &n.Name, &n.TotalCapacity, &n.UsedCapacity, &n.AvailableCapacity, &n.Status, &n.CreatedAt, &n.UpdatedAt); err != nil {
+	if err := row.Scan(&n.ID, &n.UserID, &n.Provider, &n.Name, &n.AccountEmail, &n.TotalCapacity, &n.UsedCapacity, &n.AvailableCapacity, &n.Status, &n.CreatedAt, &n.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -185,7 +197,7 @@ func (r *postgresNodeRepo) GetNode(ctx context.Context, id string) (*StorageNode
 
 func (r *postgresNodeRepo) ListNodesByUser(ctx context.Context, userID string) ([]*StorageNodeRecord, error) {
 	query := `
-		SELECT id, user_id, provider, name, total_capacity, used_capacity, available_capacity, status, created_at, updated_at
+		SELECT id, user_id, provider, name, COALESCE(account_email, ''), total_capacity, used_capacity, available_capacity, status, created_at, updated_at
 		FROM storage_nodes WHERE user_id = $1 ORDER BY created_at ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query, userID)
@@ -197,7 +209,7 @@ func (r *postgresNodeRepo) ListNodesByUser(ctx context.Context, userID string) (
 	var nodes []*StorageNodeRecord
 	for rows.Next() {
 		var n StorageNodeRecord
-		if err := rows.Scan(&n.ID, &n.UserID, &n.Provider, &n.Name, &n.TotalCapacity, &n.UsedCapacity, &n.AvailableCapacity, &n.Status, &n.CreatedAt, &n.UpdatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.UserID, &n.Provider, &n.Name, &n.AccountEmail, &n.TotalCapacity, &n.UsedCapacity, &n.AvailableCapacity, &n.Status, &n.CreatedAt, &n.UpdatedAt); err != nil {
 			return nil, err
 		}
 		nodes = append(nodes, &n)
@@ -207,7 +219,7 @@ func (r *postgresNodeRepo) ListNodesByUser(ctx context.Context, userID string) (
 
 func (r *postgresNodeRepo) ListAllNodes(ctx context.Context) ([]*StorageNodeRecord, error) {
 	query := `
-		SELECT id, user_id, provider, name, total_capacity, used_capacity, available_capacity, status, created_at, updated_at
+		SELECT id, user_id, provider, name, COALESCE(account_email, ''), total_capacity, used_capacity, available_capacity, status, created_at, updated_at
 		FROM storage_nodes ORDER BY created_at ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query)
@@ -219,7 +231,7 @@ func (r *postgresNodeRepo) ListAllNodes(ctx context.Context) ([]*StorageNodeReco
 	var nodes []*StorageNodeRecord
 	for rows.Next() {
 		var n StorageNodeRecord
-		if err := rows.Scan(&n.ID, &n.UserID, &n.Provider, &n.Name, &n.TotalCapacity, &n.UsedCapacity, &n.AvailableCapacity, &n.Status, &n.CreatedAt, &n.UpdatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.UserID, &n.Provider, &n.Name, &n.AccountEmail, &n.TotalCapacity, &n.UsedCapacity, &n.AvailableCapacity, &n.Status, &n.CreatedAt, &n.UpdatedAt); err != nil {
 			return nil, err
 		}
 		nodes = append(nodes, &n)
@@ -693,11 +705,20 @@ type memNodeRepo struct{ repo *MemoryRepository }
 func (r *memNodeRepo) CreateNode(ctx context.Context, node *StorageNodeRecord) error {
 	r.repo.mu.Lock()
 	defer r.repo.mu.Unlock()
-	if _, ok := r.repo.nodes[node.ID]; ok {
-		return ErrDuplicateKey
-	}
 	now := time.Now().UTC()
-	node.CreatedAt = now
+	if existing, ok := r.repo.nodes[node.ID]; ok {
+		existing.Name = node.Name
+		existing.AccountEmail = node.AccountEmail
+		existing.TotalCapacity = node.TotalCapacity
+		existing.UsedCapacity = node.UsedCapacity
+		existing.AvailableCapacity = node.AvailableCapacity
+		existing.Status = node.Status
+		existing.UpdatedAt = now
+		return nil
+	}
+	if node.CreatedAt.IsZero() {
+		node.CreatedAt = now
+	}
 	node.UpdatedAt = now
 	r.repo.nodes[node.ID] = node
 	return nil

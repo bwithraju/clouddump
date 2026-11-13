@@ -28,6 +28,7 @@ import {
   ArrowRight,
   ShieldAlert,
   Sparkles,
+  Plus,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePoolStats } from "@/hooks/use-nodes";
@@ -176,11 +177,21 @@ export default function DashboardPage() {
             Refresh
           </Button>
           <Link
-            href="/upload"
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors"
+            href={onlineNodes > 0 ? "/upload" : "/nodes"}
+            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            title={onlineNodes > 0 ? "Upload file" : "Connect at least one Google Drive account first to upload files"}
           >
-            <UploadCloud className="h-4 w-4" />
-            Upload file
+            {onlineNodes > 0 ? (
+              <>
+                <UploadCloud className="h-4 w-4 shrink-0" />
+                <span>Upload file</span>
+              </>
+            ) : (
+              <>
+                <Plus className="h-4 w-4 shrink-0" />
+                <span>Connect Drive to Upload</span>
+              </>
+            )}
           </Link>
         </div>
       </div>
@@ -192,7 +203,11 @@ export default function DashboardPage() {
             !
           </div>
           <div>
-            {offlineNodes > 0 ? (
+            {onlineNodes === 0 ? (
+              <span>
+                Attention: <strong className="font-semibold">No storage nodes connected</strong>. Connect at least one Google Drive account in Storage Nodes before uploading files.
+              </span>
+            ) : offlineNodes > 0 ? (
               <span>
                 Attention: <strong className="font-semibold">{offlineNodes} storage {offlineNodes === 1 ? "node is" : "nodes are"} offline</strong>. Replication failover is active.
               </span>
@@ -207,7 +222,7 @@ export default function DashboardPage() {
           href="/nodes"
           className="text-indigo-700 hover:text-indigo-900 font-semibold underline underline-offset-2 shrink-0 text-xs"
         >
-          View storage nodes →
+          {onlineNodes === 0 ? "Connect storage node →" : "View storage nodes →"}
         </Link>
       </div>
 
@@ -274,107 +289,150 @@ export default function DashboardPage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1: Local Storage Pool */}
-          <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 group-hover:scale-105 transition-transform">
-                <Folder className="h-5 w-5 fill-indigo-600/30 text-indigo-600" />
-              </div>
-              <Link
-                href="/nodes"
-                className="text-gray-400 hover:text-slate-700 p-1"
-                title="Node settings"
-              >
-                <MoreVertical className="h-4 w-4" />
-              </Link>
-            </div>
-            <div>
-              <div className="font-semibold text-sm text-slate-900 truncate">
-                {stats?.nodes?.[0]?.name || "Local Node Alpha"}
-              </div>
-              <div className="text-xs text-gray-400 mt-0.5">
-                {stats?.nodes?.[0]
-                  ? `${formatBytes(stats.nodes[0].used_capacity)} • ${stats.nodes[0].status}`
-                  : `${formatBytes(usedCapacity)} • Active`}
-              </div>
-            </div>
-          </div>
+          {(() => {
+            const rawNodes = stats?.nodes || [];
+            const cards = [];
 
-          {/* Card 2: Replicated Secondary Node */}
-          <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-50 text-purple-600 group-hover:scale-105 transition-transform">
-                <Folder className="h-5 w-5 fill-purple-600/30 text-purple-600" />
-              </div>
-              <Link
-                href="/nodes"
-                className="text-gray-400 hover:text-slate-700 p-1"
-                title="Node settings"
-              >
-                <MoreVertical className="h-4 w-4" />
-              </Link>
-            </div>
-            <div>
-              <div className="font-semibold text-sm text-slate-900 truncate">
-                {stats?.nodes?.[1]?.name || "Local Node Beta"}
-              </div>
-              <div className="text-xs text-gray-400 mt-0.5">
-                {stats?.nodes?.[1]
-                  ? `${formatBytes(stats.nodes[1].used_capacity)} • ${stats.nodes[1].status}`
-                  : `Redundancy 2x • Active`}
-              </div>
-            </div>
-          </div>
+            // 1. Add connected Google Drive nodes first
+            for (let i = 0; i < rawNodes.length && cards.length < 4; i++) {
+              const node = rawNodes[i];
+              const colorClasses = [
+                { bg: "bg-blue-50 text-blue-600" },
+                { bg: "bg-indigo-50 text-indigo-600" },
+                { bg: "bg-purple-50 text-purple-600" },
+                { bg: "bg-teal-50 text-teal-600" },
+              ][i % 4];
 
-          {/* Card 3: Google Drive Cloud Pool */}
-          <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 group-hover:scale-105 transition-transform">
-                <Cloud className="h-5 w-5 text-blue-600" />
-              </div>
-              <Link
-                href="/nodes"
-                className="text-gray-400 hover:text-slate-700 p-1"
-                title="Connect Google Drive"
-              >
-                <MoreVertical className="h-4 w-4" />
-              </Link>
-            </div>
-            <div>
-              <div className="font-semibold text-sm text-slate-900 truncate">
-                Google Drive Storage
-              </div>
-              <div className="text-xs text-gray-400 mt-0.5">
-                OAuth 2.0 Integration • Connected
-              </div>
-            </div>
-          </div>
+              cards.push(
+                <div
+                  key={node.id}
+                  className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group"
+                >
+                  <div className="flex items-center justify-between mb-4">
+                    <div
+                      className={`flex h-10 w-10 items-center justify-center rounded-xl ${colorClasses.bg} group-hover:scale-105 transition-transform`}
+                    >
+                      <Cloud className="h-5 w-5" />
+                    </div>
+                    <Link
+                      href="/nodes"
+                      className="text-gray-400 hover:text-slate-700 p-1"
+                      title="Node settings"
+                    >
+                      <MoreVertical className="h-4 w-4" />
+                    </Link>
+                  </div>
+                  <div>
+                    <div
+                      className="font-semibold text-sm text-slate-900 truncate"
+                      title={node.account_email || node.name}
+                    >
+                      {node.account_email || node.name}
+                    </div>
+                    <div className="text-xs text-gray-400 mt-0.5 flex items-center gap-1.5">
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          node.status === "ONLINE" ? "bg-emerald-500" : "bg-rose-500"
+                        }`}
+                      />
+                      <span>
+                        {formatBytes(node.used_capacity)} • {node.chunks_count ?? 0} chunks
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
 
-          {/* Card 4: Latest File or Upload Shortcut */}
-          <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600 group-hover:scale-105 transition-transform">
-                <FileText className="h-5 w-5 text-amber-600" />
-              </div>
-              <Link
-                href="/files"
-                className="text-gray-400 hover:text-slate-700 p-1"
-                title="View files"
-              >
-                <MoreVertical className="h-4 w-4" />
-              </Link>
-            </div>
-            <div>
-              <div className="font-semibold text-sm text-slate-900 truncate">
-                {recentFiles[0]?.filename || "Ready for Upload"}
-              </div>
-              <div className="text-xs text-gray-400 mt-0.5">
-                {recentFiles[0]
-                  ? `${formatBytes(recentFiles[0].size)} • ${recentFiles[0].total_chunks} chunks`
-                  : "Drag & drop files anytime"}
-              </div>
-            </div>
-          </div>
+            // 2. If room, add "+ Add Google Drive Node" card
+            if (cards.length < 4) {
+              cards.push(
+                <Link
+                  key="add-drive-node"
+                  href="/nodes"
+                  className="rounded-xl border border-dashed border-gray-200 bg-gray-50/50 p-4 hover:border-indigo-300 hover:bg-indigo-50/30 transition-all flex flex-col justify-between group cursor-pointer"
+                >
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white border border-gray-200/80 text-slate-600 group-hover:border-indigo-200 group-hover:text-indigo-600 transition-colors">
+                      <Plus className="h-5 w-5" />
+                    </div>
+                    <span className="text-[11px] font-semibold text-indigo-600 group-hover:underline">
+                      Connect →
+                    </span>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-sm text-slate-900">
+                      {rawNodes.length === 0 ? "Connect Google Drive" : "Add Another Drive"}
+                    </div>
+                    <div className="text-xs text-gray-400 mt-0.5">
+                      {rawNodes.length === 0
+                        ? "Add storage node to begin"
+                        : "Expand multi-drive pool"}
+                    </div>
+                  </div>
+                </Link>
+              );
+            }
+
+            // 3. If room, add Upload Center shortcut
+            if (cards.length < 4) {
+              cards.push(
+                <Link
+                  key="upload-center"
+                  href="/upload"
+                  className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group"
+                >
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 group-hover:scale-105 transition-transform">
+                      <UploadCloud className="h-5 w-5 text-indigo-600" />
+                    </div>
+                    <span className="text-gray-400 group-hover:text-slate-700 p-1">
+                      <MoreVertical className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-sm text-slate-900">Upload Center</div>
+                    <div className="text-xs text-gray-400 mt-0.5">Distributed chunk upload</div>
+                  </div>
+                </Link>
+              );
+            }
+
+            // 4. If room, add Recent File or All Files shortcut
+            if (cards.length < 4) {
+              cards.push(
+                <div
+                  key="recent-file"
+                  className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group"
+                >
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600 group-hover:scale-105 transition-transform">
+                      <FileText className="h-5 w-5 text-amber-600" />
+                    </div>
+                    <Link
+                      href="/files"
+                      className="text-gray-400 hover:text-slate-700 p-1"
+                      title="View files"
+                    >
+                      <MoreVertical className="h-4 w-4" />
+                    </Link>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-sm text-slate-900 truncate">
+                      {recentFiles[0]?.filename || "All Documents"}
+                    </div>
+                    <div className="text-xs text-gray-400 mt-0.5">
+                      {recentFiles[0]
+                        ? `${formatBytes(recentFiles[0].size)} • ${recentFiles[0].total_chunks} chunks`
+                        : "Browse distributed storage"}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            return cards;
+          })()}
         </div>
       </div>
 

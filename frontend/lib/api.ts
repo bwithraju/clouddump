@@ -62,12 +62,14 @@ export interface FileDetailsResponse {
 export interface NodeStats {
   id: string;
   name: string;
+  account_email?: string;
   provider_type: string;
   total_capacity: number;
   used_capacity: number;
   available_capacity: number;
   status: "ONLINE" | "OFFLINE" | "DEGRADED" | string;
   last_health_check: string;
+  chunks_count?: number;
 }
 
 export interface PoolStats {
@@ -248,8 +250,11 @@ export async function fetchCurrentUser(): Promise<User | null> {
 }
 
 // Google Drive OAuth & Storage Node APIs
-export async function fetchGoogleAuthURL(): Promise<{ auth_url: string; configured: boolean }> {
-  const res = await fetch(`${API_BASE_URL}/oauth/google/auth-url`, {
+export async function fetchGoogleAuthURL(prompt?: string): Promise<{ auth_url: string; configured: boolean }> {
+  const params = new URLSearchParams();
+  if (prompt) params.set("prompt", prompt);
+  const qStr = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(`${API_BASE_URL}/oauth/google/auth-url${qStr}`, {
     headers: getAuthHeaders(),
     credentials: "include",
   });
@@ -292,6 +297,31 @@ export async function disconnectGoogleDrive(): Promise<void> {
   });
 }
 
+export async function disconnectNode(nodeId: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/nodes/${encodeURIComponent(nodeId)}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Failed to disconnect node: ${errText}`);
+  }
+}
+
+export async function checkNodeHealth(nodeId: string): Promise<{ healthy: boolean; node: NodeStats }> {
+  const res = await fetch(`${API_BASE_URL}/nodes/${encodeURIComponent(nodeId)}/health`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Health probe failed: ${errText}`);
+  }
+  return res.json();
+}
+
 export async function createGoogleDriveNode(name?: string, folderId?: string): Promise<NodeStats> {
   const res = await fetch(`${API_BASE_URL}/nodes/google-drive`, {
     method: "POST",
@@ -324,11 +354,13 @@ export interface ListDriveFilesResponse {
 
 export async function fetchGoogleDriveFiles(
   query?: string,
-  pageToken?: string
+  pageToken?: string,
+  nodeId?: string
 ): Promise<ListDriveFilesResponse> {
   const params = new URLSearchParams();
   if (query) params.set("q", query);
   if (pageToken) params.set("pageToken", pageToken);
+  if (nodeId) params.set("node_id", nodeId);
 
   const res = await fetch(`${API_BASE_URL}/oauth/google/files?${params.toString()}`, {
     headers: getAuthHeaders(),
@@ -344,7 +376,8 @@ export async function fetchGoogleDriveFiles(
 export async function importGoogleDriveFile(
   fileId: string,
   filename?: string,
-  replicationFactor: number = 1
+  replicationFactor: number = 1,
+  nodeId?: string
 ): Promise<any> {
   const res = await fetch(`${API_BASE_URL}/oauth/google/import`, {
     method: "POST",
@@ -354,6 +387,7 @@ export async function importGoogleDriveFile(
       file_id: fileId,
       filename,
       replication_factor: replicationFactor,
+      node_id: nodeId,
     }),
   });
   if (!res.ok) {

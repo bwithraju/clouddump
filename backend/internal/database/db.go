@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS storage_nodes (
     user_id VARCHAR(64) REFERENCES users(id) ON DELETE CASCADE,
     provider VARCHAR(64) NOT NULL,
     name VARCHAR(255) NOT NULL,
+    account_email VARCHAR(255) DEFAULT '',
     total_capacity BIGINT NOT NULL CHECK (total_capacity >= 0),
     used_capacity BIGINT NOT NULL DEFAULT 0 CHECK (used_capacity >= 0),
     available_capacity BIGINT NOT NULL CHECK (available_capacity >= 0),
@@ -158,6 +159,9 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, SchemaDDL); err != nil {
 		return fmt.Errorf("failed to execute migration DDL: %w", err)
 	}
+
+	// Schema Evolutions: Ensure account_email exists on storage_nodes
+	_, _ = tx.ExecContext(ctx, "ALTER TABLE storage_nodes ADD COLUMN IF NOT EXISTS account_email VARCHAR(255) DEFAULT '';")
 
 	return tx.Commit()
 }

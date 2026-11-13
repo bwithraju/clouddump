@@ -230,28 +230,28 @@ export default function LandingPage() {
                 </div>
                 {/* Visual Bar */}
                 <div className="h-2.5 w-full rounded-full bg-gray-100 overflow-hidden flex">
-                  <div className="h-full bg-indigo-600 w-[24%]" title="Local Node 1" />
-                  <div className="h-full bg-purple-500 w-[20%]" title="Local Node 2" />
-                  <div className="h-full bg-blue-500 w-[22%]" title="Local Node 3" />
-                  <div className="h-full bg-emerald-500 w-[14%]" title="Google Drive Node" />
+                  <div className="h-full bg-indigo-600 w-[28%]" title="Google Drive 1 (Personal)" />
+                  <div className="h-full bg-purple-500 w-[26%]" title="Google Drive 2 (Workspace)" />
+                  <div className="h-full bg-blue-500 w-[22%]" title="Google Drive 3 (Archive)" />
+                  <div className="h-full bg-emerald-500 w-[14%]" title="Google Drive 4 (Backup)" />
                 </div>
                 {/* Legend */}
                 <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 pt-1">
                   <div className="flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-indigo-600" />
-                    <span>Local Node 1</span>
+                    <span>Drive Node 1 (Personal)</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-purple-500" />
-                    <span>Local Node 2</span>
+                    <span>Drive Node 2 (Workspace)</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-blue-500" />
-                    <span>Local Node 3</span>
+                    <span>Drive Node 3 (Archive)</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    <span>Google Drive Cloud Target</span>
+                    <span>Drive Node 4 (Backup)</span>
                   </div>
                 </div>
               </div>
@@ -346,7 +346,7 @@ export default function LandingPage() {
                 Distributed File Storage
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Files are not stored as single vulnerable monoliths. They are split into independent chunks and distributed across heterogeneous local drives and cloud storage endpoints.
+                Files are not stored as single vulnerable monoliths. They are split into independent chunks and distributed across multiple independent Google Drive accounts into one secure virtual storage pool.
               </p>
             </div>
 
@@ -501,10 +501,10 @@ export default function LandingPage() {
               System Architecture
             </h2>
             <p className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900">
-              Heterogeneous Node Topology
+              Multi-Account Cloud Topology
             </p>
             <p className="text-sm text-slate-600 leading-relaxed">
-              CloudDump bridges local block devices and third-party cloud object storage into one virtualized storage pool.
+              CloudDump bridges multiple independent Google Drive accounts into one virtualized, resilient storage pool.
             </p>
           </div>
 
@@ -554,31 +554,31 @@ export default function LandingPage() {
               </h4>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="flex items-center gap-3 bg-white border border-gray-200/80 rounded-xl p-3 shadow-2xs">
-                  <HardDrive className="h-4 w-4 text-indigo-600" />
+                  <Cloud className="h-4 w-4 text-indigo-600" />
                   <div>
-                    <div className="text-xs font-semibold text-slate-800">Node 1 (Local)</div>
-                    <div className="text-[10px] text-slate-400">NVMe High-Speed</div>
+                    <div className="text-xs font-semibold text-slate-800">Drive Node 1</div>
+                    <div className="text-[10px] text-slate-400">Primary Account</div>
                   </div>
                 </div>
                 <div className="flex items-center gap-3 bg-white border border-gray-200/80 rounded-xl p-3 shadow-2xs">
-                  <HardDrive className="h-4 w-4 text-indigo-600" />
+                  <Cloud className="h-4 w-4 text-purple-600" />
                   <div>
-                    <div className="text-xs font-semibold text-slate-800">Node 2 (Local)</div>
-                    <div className="text-[10px] text-slate-400">SSD Fast Tier</div>
+                    <div className="text-xs font-semibold text-slate-800">Drive Node 2</div>
+                    <div className="text-[10px] text-slate-400">Secondary Account</div>
                   </div>
                 </div>
                 <div className="flex items-center gap-3 bg-white border border-gray-200/80 rounded-xl p-3 shadow-2xs">
-                  <HardDrive className="h-4 w-4 text-indigo-600" />
+                  <Cloud className="h-4 w-4 text-blue-600" />
                   <div>
-                    <div className="text-xs font-semibold text-slate-800">Node 3 (Local)</div>
-                    <div className="text-[10px] text-slate-400">Bulk Storage</div>
+                    <div className="text-xs font-semibold text-slate-800">Drive Node 3</div>
+                    <div className="text-[10px] text-slate-400">Backup Account</div>
                   </div>
                 </div>
                 <div className="flex items-center gap-3 bg-white border border-gray-200/80 rounded-xl p-3 shadow-2xs">
                   <Cloud className="h-4 w-4 text-emerald-600" />
                   <div>
-                    <div className="text-xs font-semibold text-slate-800">Google Drive</div>
-                    <div className="text-[10px] text-slate-400">OAuth API v3</div>
+                    <div className="text-xs font-semibold text-slate-800">Drive Node N</div>
+                    <div className="text-[10px] text-slate-400">Expandable Pool</div>
                   </div>
                 </div>
               </div>
@@ -629,7 +629,7 @@ export default function LandingPage() {
                 </span>
               </Link>
               <p className="text-xs text-slate-500 max-w-sm leading-relaxed">
-                Distributed heterogeneous cloud storage pool combining local nodes and Google Drive into one secure filesystem.
+                Distributed cloud storage pool combining multiple Google Drive accounts into one unified, redundant filesystem.
               </p>
             </div>
 

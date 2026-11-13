@@ -94,7 +94,10 @@ func (m *UploadManager) CreateSession(
 	}
 
 	// Verify aggregate capacity in storage pool
-	poolStats := m.storageManager.GetPoolStats(ctx)
+	poolStats := m.storageManager.GetPoolStatsForUser(ctx, userID)
+	if poolStats.OnlineNodes == 0 {
+		return nil, errors.New("no online Google Drive storage nodes connected. Please connect at least one Google Drive account in Storage Nodes")
+	}
 	if poolStats.AvailableCapacity < totalSize {
 		return nil, fmt.Errorf("%w: required %d bytes, available %d bytes",
 			chunks.ErrInsufficientPoolStorage, totalSize, poolStats.AvailableCapacity)

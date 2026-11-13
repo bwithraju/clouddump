@@ -21,8 +21,12 @@ import {
   LayoutGrid,
   Loader2,
   ArrowRight,
+  Cloud,
+  CloudOff,
+  Plus,
 } from "lucide-react";
 import { useFiles, useDeleteFile } from "@/hooks/use-files";
+import { usePoolStats } from "@/hooks/use-nodes";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
@@ -35,7 +39,11 @@ function FileManagerContent() {
   const initialQuery = searchParams.get("q") || "";
 
   const { data: files, isLoading, isError, refetch } = useFiles();
+  const { data: poolStats, isLoading: poolLoading } = usePoolStats();
   const deleteMutation = useDeleteFile();
+
+  const onlineNodes = poolStats?.online_nodes ?? 0;
+  const hasOnlineNodes = !poolLoading && onlineNodes > 0;
   const [searchQuery, setSearchQuery] = React.useState(initialQuery);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
@@ -126,25 +134,60 @@ function FileManagerContent() {
             Browse, inspect distributed chunks, and manage all files stored across the pool.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 shrink-0">
           <Button
             variant="outline"
             size="sm"
             onClick={() => refetch()}
-            className="text-xs flex items-center gap-1.5 text-gray-600 hover:text-slate-900"
+            className="text-xs flex items-center gap-1.5 text-gray-600 hover:text-slate-900 whitespace-nowrap shrink-0"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5 shrink-0" />
             Refresh
           </Button>
           <Link
-            href="/upload"
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors"
+            href={hasOnlineNodes ? "/upload" : "/nodes"}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold shadow-xs transition-colors whitespace-nowrap shrink-0 ${
+              hasOnlineNodes
+                ? "bg-slate-900 text-white hover:bg-slate-800"
+                : "bg-indigo-600 text-white hover:bg-indigo-700"
+            }`}
           >
-            <UploadCloud className="h-4 w-4" />
-            Upload file
+            {hasOnlineNodes ? (
+              <>
+                <UploadCloud className="h-4 w-4 shrink-0" />
+                Upload file
+              </>
+            ) : (
+              <>
+                <Cloud className="h-4 w-4 shrink-0" />
+                Connect Drive to Upload
+              </>
+            )}
           </Link>
         </div>
       </div>
+
+      {/* Storage Node Restriction Warning Banner */}
+      {!hasOnlineNodes && !poolLoading && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-900 shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <CloudOff className="h-5 w-5 text-amber-600 shrink-0" />
+            <div>
+              <span className="font-semibold block sm:inline">Storage Nodes Required: </span>
+              <span>
+                Uploads are currently disabled because 0 storage nodes are connected. Connect at least one Google Drive account to activate chunk distribution.
+              </span>
+            </div>
+          </div>
+          <Link
+            href="/nodes"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+          >
+            <Plus className="h-3.5 w-3.5 shrink-0" />
+            Connect Drive Node
+          </Link>
+        </div>
+      )}
 
       {/* Success Notification */}
       {successMsg && (
@@ -228,11 +271,24 @@ function FileManagerContent() {
           </p>
           {!searchQuery && (
             <Link
-              href="/upload"
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors"
+              href={hasOnlineNodes ? "/upload" : "/nodes"}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold shadow-xs transition-colors whitespace-nowrap ${
+                hasOnlineNodes
+                  ? "bg-slate-900 text-white hover:bg-slate-800"
+                  : "bg-indigo-600 text-white hover:bg-indigo-700"
+              }`}
             >
-              <UploadCloud className="h-4 w-4" />
-              Upload Now
+              {hasOnlineNodes ? (
+                <>
+                  <UploadCloud className="h-4 w-4 shrink-0" />
+                  Upload Now
+                </>
+              ) : (
+                <>
+                  <Cloud className="h-4 w-4 shrink-0" />
+                  Connect Drive to Upload
+                </>
+              )}
             </Link>
           )}
         </div>

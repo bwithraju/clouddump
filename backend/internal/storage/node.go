@@ -33,12 +33,14 @@ type NodeStats struct {
 	ID                string     `json:"id"`
 	UserID            string     `json:"user_id,omitempty"`
 	Name              string     `json:"name"`
+	AccountEmail      string     `json:"account_email,omitempty"`
 	ProviderType      string     `json:"provider_type"`
 	TotalCapacity     int64      `json:"total_capacity"`
 	UsedCapacity      int64      `json:"used_capacity"`
 	AvailableCapacity int64      `json:"available_capacity"`
 	Status            NodeStatus `json:"status"`
 	LastHealthCheck   time.Time  `json:"last_health_check"`
+	ChunksCount       int64      `json:"chunks_count"`
 }
 
 // StorageNode encapsulates a StorageProvider with node-level metadata, capacity tracking, and status.
@@ -46,12 +48,14 @@ type StorageNode struct {
 	ID                string
 	UserID            string
 	Name              string
+	AccountEmail      string
 	Provider          providers.StorageProvider
 	TotalCapacity     int64
 	UsedCapacity      int64
 	AvailableCapacity int64
 	Status            NodeStatus
 	LastHealthCheck   time.Time
+	ChunksCount       int64
 	mu                sync.RWMutex
 }
 
@@ -202,20 +206,55 @@ func (n *StorageNode) SetUserID(userID string) {
 	n.UserID = userID
 }
 
+// SetAccountEmail updates the connected Google account email.
+func (n *StorageNode) SetAccountEmail(email string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.AccountEmail = email
+}
+
+// SetChunksCount updates the cached count of chunks stored on this node.
+func (n *StorageNode) SetChunksCount(count int64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.ChunksCount = count
+}
+
+// SetStatus updates the operational status of the storage node.
+func (n *StorageNode) SetStatus(status NodeStatus) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.Status = status
+}
+
+// SetProvider dynamically updates the storage provider (e.g. on client refresh).
+func (n *StorageNode) SetProvider(p providers.StorageProvider) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.Provider = p
+}
+
 // GetStats returns a thread-safe copy of node metrics.
 func (n *StorageNode) GetStats() NodeStats {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 
+	provType := "google_drive"
+	if n.Provider != nil {
+		provType = n.Provider.ProviderType()
+	}
+
 	return NodeStats{
 		ID:                n.ID,
 		UserID:            n.UserID,
 		Name:              n.Name,
-		ProviderType:      n.Provider.ProviderType(),
+		AccountEmail:      n.AccountEmail,
+		ProviderType:      provType,
 		TotalCapacity:     n.TotalCapacity,
 		UsedCapacity:      n.UsedCapacity,
 		AvailableCapacity: n.AvailableCapacity,
 		Status:            n.Status,
 		LastHealthCheck:   n.LastHealthCheck,
+		ChunksCount:       n.ChunksCount,
 	}
 }

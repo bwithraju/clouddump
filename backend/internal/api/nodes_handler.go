@@ -33,6 +33,24 @@ func (h *NodesHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	userID := auth.GetEffectiveUserID(r)
 	stats := h.storageManager.GetPoolStatsForUser(r.Context(), userID)
+
+	// Populate live chunk counts and account emails from repo
+	if h.repo != nil {
+		for i := range stats.Nodes {
+			if h.repo.Chunks() != nil {
+				chkList, err := h.repo.Chunks().ListChunksByNode(r.Context(), stats.Nodes[i].ID)
+				if err == nil {
+					stats.Nodes[i].ChunksCount = int64(len(chkList))
+				}
+			}
+			if stats.Nodes[i].AccountEmail == "" && h.repo.Nodes() != nil {
+				if dbNode, err := h.repo.Nodes().GetNode(r.Context(), stats.Nodes[i].ID); err == nil && dbNode != nil {
+					stats.Nodes[i].AccountEmail = dbNode.AccountEmail
+				}
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(stats.Nodes)
@@ -47,9 +65,133 @@ func (h *NodesHandler) Stats(w http.ResponseWriter, r *http.Request) {
 
 	userID := auth.GetEffectiveUserID(r)
 	stats := h.storageManager.GetPoolStatsForUser(r.Context(), userID)
+
+	if h.repo != nil {
+		for i := range stats.Nodes {
+			if h.repo.Chunks() != nil {
+				chkList, err := h.repo.Chunks().ListChunksByNode(r.Context(), stats.Nodes[i].ID)
+				if err == nil {
+					stats.Nodes[i].ChunksCount = int64(len(chkList))
+				}
+			}
+			if stats.Nodes[i].AccountEmail == "" && h.repo.Nodes() != nil {
+				if dbNode, err := h.repo.Nodes().GetNode(r.Context(), stats.Nodes[i].ID); err == nil && dbNode != nil {
+					stats.Nodes[i].AccountEmail = dbNode.AccountEmail
+				}
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(stats)
+}
+
+// DisconnectNode handles DELETE /api/nodes/{id} or POST /api/nodes/{id}/disconnect.
+// Unregisters node from StorageManager, purges token, and removes database record.
+func (h *NodesHandler) DisconnectNode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete && r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	nodeID := r.PathValue("id")
+	if nodeID == "" {
+		http.Error(w, "missing node id", http.StatusBadRequest)
+		return
+	}
+
+	userID := auth.GetEffectiveUserID(r)
+	ctx := r.Context()
+
+	// Verify ownership if node exists in memory
+	if node, err := h.storageManager.GetNode(nodeID); err == nil && node != nil {
+		if userID != "" && node.UserID != "" && node.UserID != userID {
+			http.Error(w, "forbidden: access denied to storage node", http.StatusForbidden)
+			return
+		}
+	} else if h.repo != nil && h.repo.Nodes() != nil {
+		if dbNode, err := h.repo.Nodes().GetNode(ctx, nodeID); err == nil && dbNode != nil {
+			if userID != "" && dbNode.UserID != "" && dbNode.UserID != userID {
+				http.Error(w, "forbidden: access denied to storage node", http.StatusForbidden)
+				return
+			}
+		}
+	}
+
+	// 1. Unregister from storage manager
+	_ = h.storageManager.UnregisterNode(nodeID)
+
+	// 2. Delete database record
+	if h.repo != nil && h.repo.Nodes() != nil {
+		_ = h.repo.Nodes().DeleteNode(ctx, nodeID)
+	}
+
+	// 3. Delete OAuth token for this node
+	if h.repo != nil && h.repo.OAuthTokens() != nil && userID != "" {
+		tokKey := fmt.Sprintf("google_drive:%s", nodeID)
+		_ = h.repo.OAuthTokens().DeleteToken(ctx, userID, tokKey)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":  "DISCONNECTED",
+		"node_id": nodeID,
+		"message": "Storage node disconnected and removed successfully",
+	})
+}
+
+// CheckNodeHealth handles POST /api/nodes/{id}/check or POST /api/nodes/{id}/health.
+// Verifies connection to Google Drive and refreshes capacity.
+func (h *NodesHandler) CheckNodeHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	nodeID := r.PathValue("id")
+	if nodeID == "" {
+		http.Error(w, "missing node id", http.StatusBadRequest)
+		return
+	}
+
+	node, err := h.storageManager.GetNode(nodeID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("node not found: %v", err), http.StatusNotFound)
+		return
+	}
+
+	userID := auth.GetEffectiveUserID(r)
+	if userID != "" && node.UserID != "" && node.UserID != userID {
+		http.Error(w, "forbidden: access denied to storage node", http.StatusForbidden)
+		return
+	}
+
+	ctx := r.Context()
+	healthy, checkErr := node.CheckHealth(ctx)
+	_ = node.RefreshCapacity(ctx)
+
+	// Persist updated capacity to database
+	if h.repo != nil && h.repo.Nodes() != nil {
+		nodeStats := node.GetStats()
+		_ = h.repo.Nodes().UpdateNodeCapacity(ctx, nodeID, nodeStats.UsedCapacity, nodeStats.AvailableCapacity)
+		_ = h.repo.Nodes().UpdateNodeStatus(ctx, nodeID, string(nodeStats.Status))
+	}
+
+	nodeStats := node.GetStats()
+	if h.repo != nil && h.repo.Chunks() != nil {
+		chkList, _ := h.repo.Chunks().ListChunksByNode(ctx, nodeID)
+		nodeStats.ChunksCount = int64(len(chkList))
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"healthy": healthy,
+		"error":   fmt.Sprintf("%v", checkErr),
+		"node":    nodeStats,
+	})
 }
 
 // SimulateFailureRequest payload for toggling simulated offline status on a storage node.

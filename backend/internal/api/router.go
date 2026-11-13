@@ -171,6 +171,10 @@ func NewRouter(configs ...RouterConfig) http.Handler {
 			nh := cfg.NodesHandler
 			mux.HandleFunc("GET /api/nodes", wrapAuth(nh.List))
 			mux.HandleFunc("GET /api/nodes/stats", wrapAuth(nh.Stats))
+			mux.HandleFunc("DELETE /api/nodes/{id}", wrapAuth(nh.DisconnectNode))
+			mux.HandleFunc("POST /api/nodes/{id}/disconnect", wrapAuth(nh.DisconnectNode))
+			mux.HandleFunc("POST /api/nodes/{id}/check", wrapAuth(nh.CheckNodeHealth))
+			mux.HandleFunc("POST /api/nodes/{id}/health", wrapAuth(nh.CheckNodeHealth))
 			mux.HandleFunc("POST /api/nodes/{id}/simulate-failure", wrapAuth(nh.SimulateFailure))
 			mux.HandleFunc("POST /api/nodes/reconcile", wrapAuth(nh.Reconcile))
 		}
