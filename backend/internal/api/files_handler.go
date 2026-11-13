@@ -63,7 +63,8 @@ func (h *FileHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	userID := auth.GetEffectiveUserID(r)
 	if userID == "" {
-		userID = "default_user"
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
 	}
 
 	var filename string
@@ -250,7 +251,8 @@ func (h *FileHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	userID := auth.GetEffectiveUserID(r)
 	if userID == "" {
-		userID = "default_user"
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
 	}
 
 	fileList, err := h.repo.Files().ListFilesByUser(r.Context(), userID)
@@ -293,7 +295,11 @@ func (h *FileHandler) GetDetails(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID != "" && file.UserID != "" && file.UserID != userID {
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+	if file.UserID != "" && file.UserID != userID {
 		http.Error(w, "forbidden: access denied", http.StatusForbidden)
 		return
 	}
@@ -346,7 +352,11 @@ func (h *FileHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID != "" && file.UserID != "" && file.UserID != userID {
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+	if file.UserID != "" && file.UserID != userID {
 		http.Error(w, "forbidden: access denied", http.StatusForbidden)
 		return
 	}
@@ -388,7 +398,11 @@ func (h *FileHandler) Download(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID != "" && file.UserID != "" && file.UserID != userID {
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+	if file.UserID != "" && file.UserID != userID {
 		http.Error(w, "forbidden: access denied", http.StatusForbidden)
 		return
 	}
@@ -490,7 +504,11 @@ func (h *FileHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID != "" && file.UserID != "" && file.UserID != userID {
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+	if file.UserID != "" && file.UserID != userID {
 		http.Error(w, "forbidden: access denied", http.StatusForbidden)
 		return
 	}

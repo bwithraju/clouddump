@@ -282,6 +282,28 @@ func (r *postgresFileRepo) GetFile(ctx context.Context, id string) (*FileRecord,
 }
 
 func (r *postgresFileRepo) ListFilesByUser(ctx context.Context, userID string) ([]*FileRecord, error) {
+	if userID == "" {
+		query := `
+			SELECT id, user_id, filename, size, mime_type, chunk_size, total_chunks, status, created_at, updated_at
+			FROM files ORDER BY created_at DESC
+		`
+		rows, err := r.db.QueryContext(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		var files []*FileRecord
+		for rows.Next() {
+			var f FileRecord
+			if err := rows.Scan(&f.ID, &f.UserID, &f.Filename, &f.Size, &f.MimeType, &f.ChunkSize, &f.TotalChunks, &f.Status, &f.CreatedAt, &f.UpdatedAt); err != nil {
+				return nil, err
+			}
+			files = append(files, &f)
+		}
+		return files, rows.Err()
+	}
+
 	query := `
 		SELECT id, user_id, filename, size, mime_type, chunk_size, total_chunks, status, created_at, updated_at
 		FROM files WHERE user_id = $1 ORDER BY created_at DESC
@@ -778,7 +800,7 @@ func (r *memFileRepo) ListFilesByUser(ctx context.Context, userID string) ([]*Fi
 	defer r.repo.mu.RUnlock()
 	var list []*FileRecord
 	for _, f := range r.repo.files {
-		if f.UserID == userID {
+		if userID == "" || f.UserID == userID {
 			list = append(list, f)
 		}
 	}

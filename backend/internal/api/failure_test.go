@@ -71,6 +71,7 @@ func uploadMultipartFile(t *testing.T, router http.Handler, filename string, dat
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.Header.Set("X-Filename", filename)
 	req.Header.Set("X-File-Size", strconv.Itoa(len(data)))
+	req.Header.Set("X-User-ID", "test_user")
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -102,6 +103,7 @@ func TestNodeFailureHandling_EndToEndLifecycle(t *testing.T) {
 
 	// Verify download works before any failure
 	reqDl := httptest.NewRequest(http.MethodGet, "/api/files/"+file1ID+"/download", nil)
+	reqDl.Header.Set("X-User-ID", "test_user")
 	recDl := httptest.NewRecorder()
 	router.ServeHTTP(recDl, reqDl)
 	if recDl.Code != http.StatusOK {
@@ -122,6 +124,7 @@ func TestNodeFailureHandling_EndToEndLifecycle(t *testing.T) {
 	// Simulate failure on targetFailedNode
 	failPayload, _ := json.Marshal(SimulateFailureRequest{Offline: true})
 	reqFail := httptest.NewRequest(http.MethodPost, "/api/nodes/"+targetFailedNode+"/simulate-failure", bytes.NewReader(failPayload))
+	reqFail.Header.Set("X-User-ID", "test_user")
 	recFail := httptest.NewRecorder()
 	router.ServeHTTP(recFail, reqFail)
 	if recFail.Code != http.StatusOK {
@@ -130,6 +133,7 @@ func TestNodeFailureHandling_EndToEndLifecycle(t *testing.T) {
 
 	// Verify node is marked OFFLINE in pool stats
 	reqStats := httptest.NewRequest(http.MethodGet, "/api/nodes/stats", nil)
+	reqStats.Header.Set("X-User-ID", "test_user")
 	recStats := httptest.NewRecorder()
 	router.ServeHTTP(recStats, reqStats)
 	var stats storage.PoolStats
@@ -140,6 +144,7 @@ func TestNodeFailureHandling_EndToEndLifecycle(t *testing.T) {
 
 	// Verify file1 is marked DEGRADED in file metadata
 	reqFile1 := httptest.NewRequest(http.MethodGet, "/api/files/"+file1ID+"/status", nil)
+	reqFile1.Header.Set("X-User-ID", "test_user")
 	recFile1 := httptest.NewRecorder()
 	router.ServeHTTP(recFile1, reqFile1)
 	var statusResp map[string]interface{}
@@ -151,6 +156,7 @@ func TestNodeFailureHandling_EndToEndLifecycle(t *testing.T) {
 	// Step 3: DOWNLOAD WITH MISSING CHUNK / DEGRADED FILE
 	// Download must fail with 503 Service Unavailable, never returning corrupted data
 	reqDlFail := httptest.NewRequest(http.MethodGet, "/api/files/"+file1ID+"/download", nil)
+	reqDlFail.Header.Set("X-User-ID", "test_user")
 	recDlFail := httptest.NewRecorder()
 	router.ServeHTTP(recDlFail, reqDlFail)
 	if recDlFail.Code != http.StatusServiceUnavailable {
@@ -176,6 +182,7 @@ func TestNodeFailureHandling_EndToEndLifecycle(t *testing.T) {
 
 	// Verify file2 can be downloaded without issues
 	reqDl2 := httptest.NewRequest(http.MethodGet, "/api/files/"+file2ID+"/download", nil)
+	reqDl2.Header.Set("X-User-ID", "test_user")
 	recDl2 := httptest.NewRecorder()
 	router.ServeHTTP(recDl2, reqDl2)
 	if recDl2.Code != http.StatusOK {
@@ -189,6 +196,7 @@ func TestNodeFailureHandling_EndToEndLifecycle(t *testing.T) {
 	// Restore targetFailedNode back to online
 	restorePayload, _ := json.Marshal(SimulateFailureRequest{Offline: false})
 	reqRestore := httptest.NewRequest(http.MethodPost, "/api/nodes/"+targetFailedNode+"/simulate-failure", bytes.NewReader(restorePayload))
+	reqRestore.Header.Set("X-User-ID", "test_user")
 	recRestore := httptest.NewRecorder()
 	router.ServeHTTP(recRestore, reqRestore)
 	if recRestore.Code != http.StatusOK {

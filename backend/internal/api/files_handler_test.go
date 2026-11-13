@@ -124,6 +124,7 @@ func TestFileAPI_FullLifecycle(t *testing.T) {
 
 	// 3. GET /api/files/:id (Get details)
 	detailReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/files/%s", fileID), nil)
+	detailReq.Header.Set("X-User-ID", "student_42")
 	detailRec := httptest.NewRecorder()
 	router.ServeHTTP(detailRec, detailReq)
 
@@ -140,6 +141,7 @@ func TestFileAPI_FullLifecycle(t *testing.T) {
 
 	// 4. GET /api/files/:id/status (Get lightweight status)
 	statusReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/files/%s/status", fileID), nil)
+	statusReq.Header.Set("X-User-ID", "student_42")
 	statusRec := httptest.NewRecorder()
 	router.ServeHTTP(statusRec, statusReq)
 
@@ -154,6 +156,7 @@ func TestFileAPI_FullLifecycle(t *testing.T) {
 
 	// 5. GET /api/files/:id/download (Streaming download)
 	downReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/files/%s/download", fileID), nil)
+	downReq.Header.Set("X-User-ID", "student_42")
 	downRec := httptest.NewRecorder()
 	router.ServeHTTP(downRec, downReq)
 
@@ -172,6 +175,7 @@ func TestFileAPI_FullLifecycle(t *testing.T) {
 
 	// 6. DELETE /api/files/:id
 	delReq := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/files/%s", fileID), nil)
+	delReq.Header.Set("X-User-ID", "student_42")
 	delRec := httptest.NewRecorder()
 	router.ServeHTTP(delRec, delReq)
 
@@ -181,6 +185,7 @@ func TestFileAPI_FullLifecycle(t *testing.T) {
 
 	// Verify subsequent GET returns 404
 	afterReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/files/%s", fileID), nil)
+	afterReq.Header.Set("X-User-ID", "student_42")
 	afterRec := httptest.NewRecorder()
 	router.ServeHTTP(afterRec, afterReq)
 
@@ -210,6 +215,7 @@ func TestFileAPI_MultipartUpload(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/files/upload", &body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.Header.Set("X-File-Size", strconv.FormatInt(fileSize, 10))
+	req.Header.Set("X-User-ID", "student_42")
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -234,6 +240,7 @@ func TestFileAPI_UploadValidation(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/files/upload", bytes.NewReader([]byte("test")))
 	req.ContentLength = -1
 	req.Header.Set("X-Filename", "test.txt")
+	req.Header.Set("X-User-ID", "student_42")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -243,6 +250,7 @@ func TestFileAPI_UploadValidation(t *testing.T) {
 
 	// Method not allowed
 	getReq := httptest.NewRequest(http.MethodGet, "/api/files/upload", nil)
+	getReq.Header.Set("X-User-ID", "student_42")
 	getRec := httptest.NewRecorder()
 	router.ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusMethodNotAllowed {
@@ -251,6 +259,7 @@ func TestFileAPI_UploadValidation(t *testing.T) {
 
 	// 404 for non-existent file
 	missingReq := httptest.NewRequest(http.MethodGet, "/api/files/non_existent_id", nil)
+	missingReq.Header.Set("X-User-ID", "student_42")
 	missingRec := httptest.NewRecorder()
 	router.ServeHTTP(missingRec, missingReq)
 	if missingRec.Code != http.StatusNotFound {
@@ -271,6 +280,7 @@ func TestFileAPI_DownloadIntegrityCheck(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/files/upload", bytes.NewReader(payload))
 	req.Header.Set("X-Filename", "corrupt_test.bin")
 	req.Header.Set("Content-Length", strconv.FormatInt(fileSize, 10))
+	req.Header.Set("X-User-ID", "student_42")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -290,6 +300,7 @@ func TestFileAPI_DownloadIntegrityCheck(t *testing.T) {
 
 	// Try to download
 	downReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/files/%s/download", fileID), nil)
+	downReq.Header.Set("X-User-ID", "student_42")
 	downRec := httptest.NewRecorder()
 	router.ServeHTTP(downRec, downReq)
 

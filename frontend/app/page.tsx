@@ -1,767 +1,675 @@
 "use client";
 
-import { useState } from "react";
+import * as React from "react";
 import Link from "next/link";
 import {
-  UploadCloud,
-  Download,
-  CheckCircle2,
-  AlertTriangle,
-  AlertCircle,
-  Activity,
-  RefreshCw,
-  Loader2,
-  Trash2,
-  Folder,
-  FileText,
-  FileCode,
-  Image as ImageIcon,
-  Film,
-  Archive,
-  MoreVertical,
-  Filter,
-  List as ListIcon,
-  LayoutGrid,
-  HardDrive,
-  Server,
-  Cloud,
   ArrowRight,
-  ShieldAlert,
+  Shield,
+  HardDrive,
+  Cpu,
+  Layers,
+  Cloud,
+  CheckCircle2,
+  FileText,
+  Search,
+  ExternalLink,
+  Lock,
+  Zap,
+  Activity,
+  FolderOpen,
+  UploadCloud,
+  Server,
+  Database,
+  RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
-import { usePoolStats } from "@/hooks/use-nodes";
-import { useFiles } from "@/hooks/use-files";
-import { useSystemActivity, useUploadSessions } from "@/hooks/use-system";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button, getButtonClassName } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatBytes, formatDate } from "@/lib/utils";
-import { downloadFileWithProgress, DownloadState, deleteFile } from "@/lib/api";
+import { useAuth } from "@/hooks/use-auth";
 
-export default function DashboardPage() {
-  const queryClient = useQueryClient();
-  const { data: stats, isLoading: statsLoading, refetch: refetchStats } = usePoolStats();
-  const { data: files, isLoading: filesLoading } = useFiles();
-  const { data: activity, isLoading: activityLoading, refetch: refetchActivity } = useSystemActivity();
-  const { data: uploadSessions } = useUploadSessions();
-
-  // View state: List vs Grid
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
-  const [downloadState, setDownloadState] = useState<DownloadState | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [selectedFileIds, setSelectedFileIds] = useState<Record<string, boolean>>({});
-
-  const totalCapacity = stats?.total_capacity || activity?.pool_stats?.total_capacity || 0;
-  const usedCapacity = stats?.used_capacity || activity?.pool_stats?.used_capacity || 0;
-  const freeCapacity = stats?.available_capacity || activity?.pool_stats?.available_capacity || Math.max(0, totalCapacity - usedCapacity);
-  const usedPercent = totalCapacity > 0 ? Math.min(100, Math.round((usedCapacity / totalCapacity) * 100)) : 0;
-  const nodeCount = stats?.node_count || activity?.pool_stats?.node_count || 0;
-  const onlineNodes = stats?.online_nodes || activity?.pool_stats?.online_nodes || 0;
-  const offlineNodes = stats?.offline_nodes || activity?.pool_stats?.offline_nodes || 0;
-
-  const recentFiles = files ? [...files].slice(0, 8) : [];
-  const activeUploads = uploadSessions
-    ? uploadSessions.filter((s) => s.status === "UPLOADING" || s.status === "INITIALIZED")
-    : [];
-
-  const recentOps = activity?.recent_operations || [];
-  const failedOps = activity?.failed_operations || [];
-
-  // Helper to get matching file type icon & color
-  const getFileIcon = (filename: string) => {
-    const ext = filename.split(".").pop()?.toLowerCase();
-    if (["pdf"].includes(ext || "")) return <FileText className="h-5 w-5 text-rose-500" />;
-    if (["png", "jpg", "jpeg", "webp", "svg"].includes(ext || "")) return <ImageIcon className="h-5 w-5 text-emerald-500" />;
-    if (["mp4", "mov", "mkv", "webm"].includes(ext || "")) return <Film className="h-5 w-5 text-purple-500" />;
-    if (["zip", "tar", "gz", "rar"].includes(ext || "")) return <Archive className="h-5 w-5 text-amber-500" />;
-    if (["js", "ts", "tsx", "go", "json", "py", "html"].includes(ext || "")) return <FileCode className="h-5 w-5 text-indigo-500" />;
-    return <FileText className="h-5 w-5 text-blue-500" />;
-  };
-
-  const handleDownload = async (fileId: string, filename: string) => {
-    setDownloadState({
-      fileId,
-      filename,
-      status: "downloading",
-      loadedBytes: 0,
-      totalBytes: 0,
-      percent: 0,
-    });
-
-    try {
-      await downloadFileWithProgress(fileId, filename, (loaded, total, percent) => {
-        setDownloadState((prev) =>
-          prev && prev.fileId === fileId
-            ? { ...prev, loadedBytes: loaded, totalBytes: total, percent }
-            : prev
-        );
-      });
-      setDownloadState((prev) =>
-        prev && prev.fileId === fileId ? { ...prev, status: "completed", percent: 100 } : prev
-      );
-      setTimeout(() => setDownloadState(null), 4000);
-    } catch (err: any) {
-      setDownloadState((prev) =>
-        prev && prev.fileId === fileId
-          ? { ...prev, status: "failed", error: err.message || "Download failed" }
-          : prev
-      );
-    }
-  };
-
-  const handleDelete = async (fileId: string, filename: string) => {
-    if (
-      !window.confirm(
-        `Are you sure you want to delete "${filename}"? All stored chunks across distributed nodes will be permanently removed.`
-      )
-    ) {
-      return;
-    }
-
-    setDeletingId(fileId);
-    try {
-      await deleteFile(fileId);
-      queryClient.invalidateQueries({ queryKey: ["files"] });
-      queryClient.invalidateQueries({ queryKey: ["nodes-stats"] });
-      queryClient.invalidateQueries({ queryKey: ["nodes"] });
-      queryClient.invalidateQueries({ queryKey: ["system/activity"] });
-    } catch (err: any) {
-      alert(`Failed to delete file: ${err.message || err}`);
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  const toggleSelectAll = (checked: boolean) => {
-    const next: Record<string, boolean> = {};
-    if (checked) {
-      recentFiles.forEach((f) => {
-        next[f.id] = true;
-      });
-    }
-    setSelectedFileIds(next);
-  };
-
-  const toggleSelectOne = (id: string) => {
-    setSelectedFileIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const isAllSelected = recentFiles.length > 0 && recentFiles.every((f) => selectedFileIds[f.id]);
+export default function LandingPage() {
+  const { isAuthenticated } = useAuth();
 
   return (
-    <div className="space-y-7">
-      {/* 1. Header with Title & "+ Upload file" Button (Matching BacCloud Reference) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Dashboard</h1>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Overview of your distributed cloud storage, active nodes, and recent files.
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              refetchStats();
-              refetchActivity();
-            }}
-            className="text-xs flex items-center gap-1.5 text-gray-600 hover:text-slate-900"
-            title="Refresh pool telemetry"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
-          <Link
-            href="/upload"
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors"
-          >
-            <UploadCloud className="h-4 w-4" />
-            Upload file
+    <div className="min-h-screen bg-[#f8f9fb] font-sans antialiased text-slate-900 selection:bg-indigo-500/20 selection:text-indigo-900">
+      {/* ------------------------------------------------------------- */}
+      {/* A. Premium SaaS Navigation Bar */}
+      {/* ------------------------------------------------------------- */}
+      <header className="sticky top-0 z-40 w-full border-b border-gray-200/80 bg-white/90 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+          {/* Brand Logo */}
+          <Link href="/" className="flex items-center gap-2.5 group">
+            <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 shadow-sm transition-transform group-hover:scale-105">
+              <span className="absolute -top-1 -right-1 h-3 w-3 rounded-sm bg-purple-500 opacity-90" />
+              <div className="h-3 w-3 rounded-xs bg-white" />
+            </div>
+            <span className="text-lg font-bold tracking-tight text-slate-900">
+              CloudDump
+            </span>
           </Link>
-        </div>
-      </div>
 
-      {/* 2. Soft Purple BacCloud-Style Notice Banner */}
-      <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3.5 px-4 text-xs text-indigo-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-200 text-indigo-800 font-bold text-[11px]">
-            !
-          </div>
-          <div>
-            {offlineNodes > 0 ? (
-              <span>
-                Attention: <strong className="font-semibold">{offlineNodes} storage {offlineNodes === 1 ? "node is" : "nodes are"} offline</strong>. Replication failover is active.
-              </span>
+          {/* Center Links */}
+          <nav className="hidden md:flex items-center gap-8 text-xs font-semibold text-slate-600">
+            <a
+              href="#features"
+              className="hover:text-slate-900 transition-colors"
+            >
+              Features
+            </a>
+            <a
+              href="#how-it-works"
+              className="hover:text-slate-900 transition-colors"
+            >
+              How It Works
+            </a>
+            <a
+              href="#technology"
+              className="hover:text-slate-900 transition-colors"
+            >
+              Technology
+            </a>
+            <Link
+              href="/privacy"
+              className="hover:text-slate-900 transition-colors"
+            >
+              Security
+            </Link>
+          </nav>
+
+          {/* Right Action Buttons */}
+          <div className="flex items-center gap-3">
+            {isAuthenticated ? (
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-all hover:shadow-indigo-500/10 cursor-pointer"
+              >
+                <span>Go to Dashboard</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
             ) : (
-              <span>
-                All <strong className="font-semibold">{onlineNodes} storage nodes</strong> are healthy and online. Distributed chunk replication is active.
-              </span>
+              <>
+                <Link
+                  href="/login"
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-gray-100 rounded-xl transition-colors"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  href="/signup"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-all hover:shadow-indigo-500/15 cursor-pointer"
+                >
+                  <span>Get Started</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </>
             )}
           </div>
         </div>
-        <Link
-          href="/nodes"
-          className="text-indigo-700 hover:text-indigo-900 font-semibold underline underline-offset-2 shrink-0 text-xs"
-        >
-          View storage nodes →
-        </Link>
-      </div>
+      </header>
 
-      {/* 3. Total Storage Hero Utilization (Matching BacCloud Reference) */}
-      <div className="space-y-3">
-        <div className="flex items-baseline justify-between">
-          <div>
-            <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
-              Total Storage
-            </div>
-            <div className="flex items-baseline gap-2 mt-0.5">
-              <span className="text-3xl font-extrabold tracking-tight text-slate-900">
-                {statsLoading ? "..." : formatBytes(usedCapacity)}
-              </span>
-              <span className="text-xs text-gray-500 font-normal">
-                Used from {formatBytes(totalCapacity)}
-              </span>
-            </div>
-          </div>
-          <div className="text-xs text-gray-500 font-medium">
-            <span className="text-indigo-600 font-semibold">{usedPercent}%</span> capacity used
-          </div>
-        </div>
+      {/* ------------------------------------------------------------- */}
+      {/* B. Hero Section */}
+      {/* ------------------------------------------------------------- */}
+      <section className="relative pt-20 pb-16 md:pt-28 md:pb-24 overflow-hidden">
+        {/* Subtle decorative background glow */}
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[300px] bg-gradient-to-tr from-indigo-100/60 to-purple-100/40 rounded-full blur-3xl -z-10 pointer-events-none" />
 
-        {/* Multi-segmented Sleek Storage Bar */}
-        <div className="h-3 w-full overflow-hidden rounded-full bg-gray-100 flex p-0.5">
-          {/* Blue / Indigo Primary Segment */}
-          <div
-            style={{ width: `${Math.min(100, usedPercent)}%` }}
-            className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 transition-all duration-500"
-          />
-        </div>
-
-        {/* Legend dots underneath */}
-        <div className="flex flex-wrap items-center gap-5 text-xs text-gray-500 pt-0.5">
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-indigo-600" />
-            <span className="font-medium text-slate-700">Primary Chunks</span>
-            <span className="text-gray-400 font-mono">({formatBytes(usedCapacity)})</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-purple-500" />
-            <span className="font-medium text-slate-700">Online Nodes</span>
-            <span className="text-gray-400 font-mono">({onlineNodes} / {nodeCount})</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
-            <span className="font-medium text-slate-700">Free Headroom</span>
-            <span className="text-gray-400 font-mono">({formatBytes(freeCapacity)})</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 4. "Quick access" Section (4 Cards Matching BacCloud Reference) */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-900">Quick access</h2>
-          <Link
-            href="/nodes"
-            className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
-          >
-            See all nodes →
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1: Local Storage Pool */}
-          <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 group-hover:scale-105 transition-transform">
-                <Folder className="h-5 w-5 fill-indigo-600/30 text-indigo-600" />
-              </div>
-              <Link
-                href="/nodes"
-                className="text-gray-400 hover:text-slate-700 p-1"
-                title="Node settings"
-              >
-                <MoreVertical className="h-4 w-4" />
-              </Link>
-            </div>
-            <div>
-              <div className="font-semibold text-sm text-slate-900 truncate">
-                {stats?.nodes?.[0]?.name || "Local Node Alpha"}
-              </div>
-              <div className="text-xs text-gray-400 mt-0.5">
-                {stats?.nodes?.[0]
-                  ? `${formatBytes(stats.nodes[0].used_capacity)} • ${stats.nodes[0].status}`
-                  : `${formatBytes(usedCapacity)} • Active`}
-              </div>
-            </div>
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
+          {/* Top Pill */}
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-indigo-200/80 bg-indigo-50/70 text-indigo-700 text-xs font-medium shadow-2xs">
+            <span className="flex h-1.5 w-1.5 rounded-full bg-indigo-600" />
+            <span>Next-Generation Heterogeneous Storage Pooling</span>
           </div>
 
-          {/* Card 2: Replicated Secondary Node */}
-          <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-50 text-purple-600 group-hover:scale-105 transition-transform">
-                <Folder className="h-5 w-5 fill-purple-600/30 text-purple-600" />
-              </div>
-              <Link
-                href="/nodes"
-                className="text-gray-400 hover:text-slate-700 p-1"
-                title="Node settings"
-              >
-                <MoreVertical className="h-4 w-4" />
-              </Link>
-            </div>
-            <div>
-              <div className="font-semibold text-sm text-slate-900 truncate">
-                {stats?.nodes?.[1]?.name || "Local Node Beta"}
-              </div>
-              <div className="text-xs text-gray-400 mt-0.5">
-                {stats?.nodes?.[1]
-                  ? `${formatBytes(stats.nodes[1].used_capacity)} • ${stats.nodes[1].status}`
-                  : `Redundancy 2x • Active`}
-              </div>
-            </div>
-          </div>
+          {/* Headline */}
+          <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-slate-900 leading-[1.12]">
+            Your Files. <span className="text-indigo-600">Distributed.</span> Protected.
+          </h1>
 
-          {/* Card 3: Google Drive Cloud Pool */}
-          <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 group-hover:scale-105 transition-transform">
-                <Cloud className="h-5 w-5 text-blue-600" />
-              </div>
-              <Link
-                href="/nodes"
-                className="text-gray-400 hover:text-slate-700 p-1"
-                title="Connect Google Drive"
-              >
-                <MoreVertical className="h-4 w-4" />
-              </Link>
-            </div>
-            <div>
-              <div className="font-semibold text-sm text-slate-900 truncate">
-                Google Drive Storage
-              </div>
-              <div className="text-xs text-gray-400 mt-0.5">
-                OAuth 2.0 Integration • Connected
-              </div>
-            </div>
-          </div>
+          {/* Supporting Text */}
+          <p className="max-w-2xl mx-auto text-base sm:text-lg text-slate-600 leading-relaxed font-normal">
+            Experience a smarter way to store and manage your files. CloudDump distributes your data across multiple storage nodes, bringing distributed storage technology into a simple, accessible interface.
+          </p>
 
-          {/* Card 4: Latest File or Upload Shortcut */}
-          <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600 group-hover:scale-105 transition-transform">
-                <FileText className="h-5 w-5 text-amber-600" />
-              </div>
-              <Link
-                href="/files"
-                className="text-gray-400 hover:text-slate-700 p-1"
-                title="View files"
-              >
-                <MoreVertical className="h-4 w-4" />
-              </Link>
-            </div>
-            <div>
-              <div className="font-semibold text-sm text-slate-900 truncate">
-                {recentFiles[0]?.filename || "Ready for Upload"}
-              </div>
-              <div className="text-xs text-gray-400 mt-0.5">
-                {recentFiles[0]
-                  ? `${formatBytes(recentFiles[0].size)} • ${recentFiles[0].total_chunks} chunks`
-                  : "Drag & drop files anytime"}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 5. Live Upload / Download Progress Trackers */}
-      {activeUploads.length > 0 && (
-        <div className="rounded-xl border border-indigo-100 bg-white p-4 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Loader2 className="h-4 w-4 text-indigo-600 animate-spin" />
-              <span className="text-xs font-semibold text-slate-900">Active Chunk Upload</span>
-            </div>
-            <Link href="/upload" className="text-xs text-indigo-600 font-medium hover:underline">
-              Upload center →
+          {/* CTA Buttons */}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+            <Link
+              href={isAuthenticated ? "/dashboard" : "/signup"}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-all hover:scale-[1.01] active:scale-[0.99]"
+            >
+              <span>{isAuthenticated ? "Enter Dashboard" : "Get Started Free"}</span>
+              <ArrowRight className="h-4 w-4" />
             </Link>
+            <a
+              href="#features"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-slate-700 bg-white hover:bg-gray-50 border border-gray-200/80 rounded-xl shadow-2xs transition-all"
+            >
+              <span>Explore Features</span>
+            </a>
           </div>
-          {activeUploads.map((session) => (
-            <div key={session.upload_id} className="space-y-1.5">
-              <div className="flex justify-between text-xs text-slate-700">
-                <span className="font-medium truncate max-w-md">{session.filename}</span>
-                <span className="font-mono text-indigo-600">{session.progress_percent}%</span>
-              </div>
-              <Progress value={session.progress_percent} className="h-2" />
-              <div className="flex justify-between text-[11px] text-gray-400">
-                <span>Chunks: {session.completed_count} / {session.total_chunks}</span>
-                <span>{formatBytes(session.total_size)}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
 
-      {downloadState && (
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2 font-medium text-slate-900">
-              {downloadState.status === "downloading" && <Loader2 className="h-4 w-4 text-indigo-600 animate-spin" />}
-              {downloadState.status === "completed" && <CheckCircle2 className="h-4 w-4 text-emerald-600" />}
-              {downloadState.status === "failed" && <AlertCircle className="h-4 w-4 text-rose-600" />}
-              <span>
-                {downloadState.status === "downloading" ? "Downloading: " : downloadState.status === "completed" ? "Downloaded: " : "Failed: "}
-                {downloadState.filename}
-              </span>
-            </div>
-            <span className="font-mono text-indigo-600 font-medium">
-              {downloadState.percent > 0 ? `${downloadState.percent}%` : "Streaming..."}
+          {/* Trust points */}
+          <div className="pt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-slate-500">
+            <span className="flex items-center gap-1.5">
+              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              End-to-End Cryptographic Checksums
+            </span>
+            <span className="flex items-center gap-1.5">
+              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              Automated Dynamic Chunking
+            </span>
+            <span className="flex items-center gap-1.5">
+              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              Google Drive Cloud Integration
             </span>
           </div>
-          <Progress value={downloadState.percent} className="h-2" />
-          <div className="flex justify-between text-[11px] text-gray-400">
-            <span>{formatBytes(downloadState.loadedBytes)} of {formatBytes(downloadState.totalBytes)}</span>
-            {downloadState.error && <span className="text-rose-600">{downloadState.error}</span>}
-          </div>
-        </div>
-      )}
-
-      {/* 6. "All documents" Section (Matching BacCloud Reference Table) */}
-      <div className="space-y-3">
-        {/* Section Header Controls */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-base font-bold text-slate-900">All documents</h2>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/files"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-gray-50 transition-colors shadow-xs"
-            >
-              <Filter className="h-3.5 w-3.5 text-gray-500" />
-              <span>Filter</span>
-            </Link>
-
-            <div className="flex rounded-lg border border-gray-200 bg-white p-0.5 shadow-xs text-xs">
-              <button
-                type="button"
-                onClick={() => setViewMode("list")}
-                className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                  viewMode === "list"
-                    ? "bg-gray-100 text-slate-900 font-semibold"
-                    : "text-gray-500 hover:text-slate-900"
-                }`}
-                title="List view"
-              >
-                <ListIcon className="h-3.5 w-3.5" />
-                <span>List</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("grid")}
-                className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                  viewMode === "grid"
-                    ? "bg-gray-100 text-slate-900 font-semibold"
-                    : "text-gray-500 hover:text-slate-900"
-                }`}
-                title="Grid view"
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>Grid</span>
-              </button>
-            </div>
-          </div>
         </div>
 
-        {/* Files Content: Table or Grid */}
-        {filesLoading ? (
-          <div className="rounded-xl border border-gray-200/80 bg-white p-12 text-center text-xs text-gray-400">
-            <Loader2 className="mx-auto h-6 w-6 text-indigo-600 animate-spin mb-2" />
-            Loading distributed files...
-          </div>
-        ) : recentFiles.length === 0 ? (
-          <div className="rounded-xl border border-gray-200/80 bg-white p-12 text-center space-y-3">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-50 text-gray-400">
-              <Folder className="h-6 w-6" />
+        {/* ------------------------------------------------------------- */}
+        {/* Real Product Dashboard Preview (BacCloud Aesthetic) */}
+        {/* ------------------------------------------------------------- */}
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 mt-12 md:mt-16">
+          <div className="relative rounded-2xl border border-gray-200/80 bg-white p-3 sm:p-5 shadow-xl shadow-indigo-500/5">
+            {/* Mock Dashboard Window Header */}
+            <div className="flex items-center justify-between pb-4 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded-full bg-rose-400/80" />
+                <span className="h-3 w-3 rounded-full bg-amber-400/80" />
+                <span className="h-3 w-3 rounded-full bg-emerald-400/80" />
+                <span className="ml-2 text-xs font-semibold text-slate-500">
+                  CloudDump Unified Pool Overview
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200/60">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Cluster Healthy
+                </span>
+              </div>
             </div>
-            <div className="text-sm font-semibold text-slate-900">No documents yet</div>
-            <p className="text-xs text-gray-500 max-w-sm mx-auto">
-              Upload your first document to distribute chunks across your storage nodes.
-            </p>
-            <Link
-              href="/upload"
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors"
-            >
-              <UploadCloud className="h-4 w-4" />
-              Upload Now
-            </Link>
-          </div>
-        ) : viewMode === "list" ? (
-          <div className="rounded-xl border border-gray-200/80 bg-white shadow-xs overflow-hidden">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-b border-gray-100 bg-gray-50/50">
-                  <TableHead className="w-10">
-                    <input
-                      type="checkbox"
-                      checked={isAllSelected}
-                      onChange={(e) => toggleSelectAll(e.target.checked)}
-                      className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 h-3.5 w-3.5"
-                    />
-                  </TableHead>
-                  <TableHead>File name</TableHead>
-                  <TableHead>Date uploaded</TableHead>
-                  <TableHead>Status & Chunks</TableHead>
-                  <TableHead>File size</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {recentFiles.map((file) => {
-                  const isSelected = !!selectedFileIds[file.id];
-                  return (
-                    <TableRow key={file.id} className="hover:bg-gray-50/60 transition-colors">
-                      <TableCell className="w-10">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectOne(file.id)}
-                          className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 h-3.5 w-3.5"
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gray-50 border border-gray-100">
-                            {getFileIcon(file.filename)}
-                          </div>
-                          <div className="min-w-0">
-                            <Link
-                              href={`/files/${file.id}`}
-                              className="font-medium text-slate-900 hover:text-indigo-600 hover:underline truncate block text-sm"
-                            >
-                              {file.filename}
-                            </Link>
-                            <span className="text-[11px] text-gray-400 font-mono">
-                              {file.id.slice(0, 16)}...
-                            </span>
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs text-gray-500">
-                        {formatDate(file.created_at)}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Badge
-                            variant={
-                              file.status === "COMPLETED"
-                                ? "success"
-                                : file.status === "UPLOADING"
-                                ? "warning"
-                                : file.status === "DEGRADED"
-                                ? "warning"
-                                : "destructive"
-                            }
-                          >
-                            {file.status}
-                          </Badge>
-                          <span className="text-xs text-gray-400 font-mono">
-                            {file.total_chunks} {file.total_chunks === 1 ? "chunk" : "chunks"}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs font-medium text-slate-700">
-                        {formatBytes(file.size)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleDownload(file.id, file.filename)}
-                            disabled={downloadState?.status === "downloading" && downloadState.fileId === file.id}
-                            title="Download file"
-                            className="h-8 w-8 text-gray-500 hover:text-slate-900"
-                          >
-                            {downloadState?.status === "downloading" && downloadState.fileId === file.id ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-                            ) : (
-                              <Download className="h-4 w-4" />
-                            )}
-                          </Button>
-                          <Link
-                            href={`/files/${file.id}`}
-                            className={getButtonClassName("ghost", "sm", "h-8 px-2 text-xs text-gray-600 hover:text-slate-900")}
-                          >
-                            Details
-                          </Link>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            disabled={deletingId === file.id}
-                            onClick={() => handleDelete(file.id, file.filename)}
-                            className="h-8 w-8 text-gray-400 hover:text-rose-600 hover:bg-rose-50"
-                            title="Delete file"
-                          >
-                            {deletingId === file.id ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-rose-600" />
-                            ) : (
-                              <Trash2 className="h-4 w-4" />
-                            )}
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        ) : (
-          /* Grid View Mode */
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-            {recentFiles.map((file) => (
-              <div
-                key={file.id}
-                className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gray-50 border border-gray-100">
-                    {getFileIcon(file.filename)}
+
+            {/* Dashboard Inner Canvas */}
+            <div className="pt-5 space-y-5">
+              {/* Top Stat Bar */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-gray-100 bg-[#f8f9fb] p-3.5 space-y-1">
+                  <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+                    Total Pool Capacity
                   </div>
-                  <Badge
-                    variant={
-                      file.status === "COMPLETED"
-                        ? "success"
-                        : file.status === "UPLOADING"
-                        ? "warning"
-                        : "destructive"
-                    }
-                  >
-                    {file.status}
-                  </Badge>
+                  <div className="text-lg font-bold text-slate-900">4.17 GB</div>
+                  <div className="text-[10px] text-slate-400">4 Storage Targets</div>
                 </div>
-                <div>
-                  <Link
-                    href={`/files/${file.id}`}
-                    className="font-semibold text-sm text-slate-900 hover:text-indigo-600 truncate block"
-                  >
-                    {file.filename}
-                  </Link>
-                  <div className="flex items-center justify-between text-xs text-gray-400 mt-1">
-                    <span>{formatBytes(file.size)}</span>
-                    <span>{file.total_chunks} chunks</span>
+                <div className="rounded-xl border border-gray-100 bg-[#f8f9fb] p-3.5 space-y-1">
+                  <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+                    Active Storage Nodes
                   </div>
+                  <div className="text-lg font-bold text-indigo-600">4 / 4 Online</div>
+                  <div className="text-[10px] text-emerald-600 font-medium">100% Availability</div>
                 </div>
-                <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">
-                  <span className="text-[11px] text-gray-400">{formatDate(file.created_at)}</span>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleDownload(file.id, file.filename)}
-                      className="h-7 w-7 text-gray-500 hover:text-slate-900"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleDelete(file.id, file.filename)}
-                      className="h-7 w-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                <div className="rounded-xl border border-gray-100 bg-[#f8f9fb] p-3.5 space-y-1">
+                  <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+                    Chunk Size
+                  </div>
+                  <div className="text-lg font-bold text-slate-900">4 MB Chunks</div>
+                  <div className="text-[10px] text-slate-400">Deterministic Partitioning</div>
+                </div>
+                <div className="rounded-xl border border-gray-100 bg-[#f8f9fb] p-3.5 space-y-1">
+                  <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+                    Replication Health
+                  </div>
+                  <div className="text-lg font-bold text-slate-900">Bit-Identical</div>
+                  <div className="text-[10px] text-slate-400">SHA-256 Verifier</div>
+                </div>
+              </div>
+
+              {/* BacCloud Storage Distribution Bar */}
+              <div className="rounded-xl border border-gray-100 bg-white p-4 space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">
+                    Storage Allocation across Nodes
+                  </span>
+                  <span className="text-slate-500 font-medium">0.82 GB used of 4.17 GB</span>
+                </div>
+                {/* Visual Bar */}
+                <div className="h-2.5 w-full rounded-full bg-gray-100 overflow-hidden flex">
+                  <div className="h-full bg-indigo-600 w-[24%]" title="Local Node 1" />
+                  <div className="h-full bg-purple-500 w-[20%]" title="Local Node 2" />
+                  <div className="h-full bg-blue-500 w-[22%]" title="Local Node 3" />
+                  <div className="h-full bg-emerald-500 w-[14%]" title="Google Drive Node" />
+                </div>
+                {/* Legend */}
+                <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 pt-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-indigo-600" />
+                    <span>Local Node 1</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-purple-500" />
+                    <span>Local Node 2</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-blue-500" />
+                    <span>Local Node 3</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                    <span>Google Drive Cloud Target</span>
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
 
-      {/* 7. Bottom Grid: Recent System Operations & Diagnostics Log */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
-        {/* Recent Operations */}
-        <div className="rounded-xl border border-gray-200/80 bg-white p-5 shadow-xs space-y-3">
-          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">Recent Operations</h3>
-              <p className="text-xs text-gray-500">Chunk distribution and system background tasks</p>
+              {/* Sample Files Table */}
+              <div className="rounded-xl border border-gray-100 overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#f8f9fb] text-slate-500 border-b border-gray-100">
+                    <tr>
+                      <th className="py-2.5 px-4 font-semibold">File Name</th>
+                      <th className="py-2.5 px-4 font-semibold hidden sm:table-cell">Size</th>
+                      <th className="py-2.5 px-4 font-semibold hidden md:table-cell">Chunks</th>
+                      <th className="py-2.5 px-4 font-semibold">Distribution</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Integrity</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-50 text-slate-700 bg-white">
+                    <tr>
+                      <td className="py-3 px-4 font-medium text-slate-900 flex items-center gap-2">
+                        <div className="h-6 w-6 rounded-md bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                          <FileText className="h-3.5 w-3.5" />
+                        </div>
+                        <span>Engineering_Architecture_v2.pdf</span>
+                      </td>
+                      <td className="py-3 px-4 text-slate-500 hidden sm:table-cell">12.4 MB</td>
+                      <td className="py-3 px-4 text-slate-500 hidden md:table-cell">4 Chunks</td>
+                      <td className="py-3 px-4">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 bg-indigo-50/80 px-2 py-0.5 rounded-md">
+                          Node 1, Node 2, GDrive
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
+                          Verified SHA-256
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-3 px-4 font-medium text-slate-900 flex items-center gap-2">
+                        <div className="h-6 w-6 rounded-md bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
+                          <FileText className="h-3.5 w-3.5" />
+                        </div>
+                        <span>Dataset_Telemetry_2026.zip</span>
+                      </td>
+                      <td className="py-3 px-4 text-slate-500 hidden sm:table-cell">48.2 MB</td>
+                      <td className="py-3 px-4 text-slate-500 hidden md:table-cell">13 Chunks</td>
+                      <td className="py-3 px-4">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 bg-indigo-50/80 px-2 py-0.5 rounded-md">
+                          Balanced 4 Nodes
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
+                          Verified SHA-256
+                        </span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <span className="text-xs font-mono text-gray-400">{recentOps.length} logged</span>
           </div>
-
-          {activityLoading ? (
-            <div className="py-6 text-center text-xs text-gray-400">Loading operations...</div>
-          ) : recentOps.length === 0 ? (
-            <div className="py-6 text-center text-xs text-gray-400">No recent operations recorded.</div>
-          ) : (
-            <div className="divide-y divide-gray-100 max-h-60 overflow-y-auto pr-1 text-xs">
-              {recentOps.slice(0, 6).map((op) => (
-                <div key={op.id} className="py-2.5 flex items-center justify-between">
-                  <div className="min-w-0 pr-3">
-                    <div className="font-medium text-slate-800 truncate flex items-center gap-1.5">
-                      <span className="font-mono text-[10px] text-indigo-600 font-semibold uppercase">[{op.type}]</span>
-                      <span className="truncate">{op.entity}</span>
-                    </div>
-                    <div className="text-[11px] text-gray-400 truncate">{op.details}</div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <Badge variant={op.status === "SUCCESS" ? "success" : "warning"} className="text-[10px]">
-                      {op.status}
-                    </Badge>
-                    <div className="text-[10px] text-gray-400 font-mono mt-0.5">{formatDate(op.timestamp)}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
+      </section>
 
-        {/* Diagnostics & Node Health Status */}
-        <div className="rounded-xl border border-gray-200/80 bg-white p-5 shadow-xs space-y-3">
-          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">Diagnostics & Failover</h3>
-              <p className="text-xs text-gray-500">Node health checks and failed chunk retries</p>
-            </div>
-            <Badge variant={failedOps.length > 0 ? "destructive" : "success"} className="text-[10px]">
-              {failedOps.length === 0 ? "All Healthy" : `${failedOps.length} alerts`}
-            </Badge>
+      {/* ------------------------------------------------------------- */}
+      {/* C. Features Section (Actual Existing Capabilities) */}
+      {/* ------------------------------------------------------------- */}
+      <section id="features" className="py-20 bg-white border-y border-gray-200/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+          {/* Section Header */}
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
+              Core Capabilities
+            </h2>
+            <p className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900">
+              Engineered for Distributed Resiliency
+            </p>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Every feature in CloudDump is built directly into our distributed storage pipeline, providing unified abstraction over physical and cloud storage.
+            </p>
           </div>
 
-          {failedOps.length === 0 ? (
-            <div className="py-8 text-center space-y-2">
-              <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-500" />
-              <div className="text-xs font-semibold text-slate-900">System Fully Operational</div>
-              <p className="text-xs text-gray-500 max-w-xs mx-auto">
-                All storage nodes are connected with 0 degraded files and 0 chunk write errors.
+          {/* 6 Core Features Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {/* Feature 1 */}
+            <div className="rounded-2xl border border-gray-200/80 bg-[#f8f9fb] p-6 space-y-3 hover:border-indigo-300 transition-colors">
+              <div className="h-10 w-10 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shadow-2xs">
+                <Layers className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">
+                Distributed File Storage
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Files are not stored as single vulnerable monoliths. They are split into independent chunks and distributed across heterogeneous local drives and cloud storage endpoints.
               </p>
             </div>
-          ) : (
-            <div className="divide-y divide-gray-100 max-h-60 overflow-y-auto pr-1 text-xs">
-              {failedOps.map((f) => (
-                <div key={f.id} className="py-2.5 flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="font-medium text-rose-700 flex items-center gap-1.5 truncate">
-                      <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                      <span className="font-mono text-[10px]">[{f.type}]</span>
-                      <span className="truncate">{f.entity}</span>
-                    </div>
-                    <div className="text-[11px] text-gray-500 mt-0.5">{f.reason}</div>
-                  </div>
-                  <Badge variant={f.severity === "HIGH" ? "destructive" : "warning"} className="text-[10px]">
-                    {f.severity}
-                  </Badge>
-                </div>
-              ))}
+
+            {/* Feature 2 */}
+            <div className="rounded-2xl border border-gray-200/80 bg-[#f8f9fb] p-6 space-y-3 hover:border-indigo-300 transition-colors">
+              <div className="h-10 w-10 rounded-xl bg-purple-50 border border-purple-100 text-purple-600 flex items-center justify-center shadow-2xs">
+                <Cpu className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">
+                Intelligent Chunk Distribution
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Our chunk distributor calculates target allocation based on real-time available capacity across nodes, ensuring even wear and optimal storage pool utilization.
+              </p>
             </div>
-          )}
+
+            {/* Feature 3 */}
+            <div className="rounded-2xl border border-gray-200/80 bg-[#f8f9fb] p-6 space-y-3 hover:border-indigo-300 transition-colors">
+              <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shadow-2xs">
+                <HardDrive className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">
+                Multi-Node Storage Management
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Manage all physical nodes and remote providers from one central console. Inspect available and used capacities, health statuses, and chunk counts in real time.
+              </p>
+            </div>
+
+            {/* Feature 4 */}
+            <div className="rounded-2xl border border-gray-200/80 bg-[#f8f9fb] p-6 space-y-3 hover:border-indigo-300 transition-colors">
+              <div className="h-10 w-10 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shadow-2xs">
+                <Cloud className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">
+                Google Drive Cloud Integration
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Connect your Google account via OAuth 2.0 to mount your Google Drive as a first-class storage node, browse remote assets, or seamlessly import files into the pool.
+              </p>
+            </div>
+
+            {/* Feature 5 */}
+            <div className="rounded-2xl border border-gray-200/80 bg-[#f8f9fb] p-6 space-y-3 hover:border-indigo-300 transition-colors">
+              <div className="h-10 w-10 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center shadow-2xs">
+                <Zap className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">
+                Resumable Chunked Ingestion
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Upload large files reliably with byte-range resumable chunk sessions. If your connection drops, CloudDump resumes exactly from the last verified chunk index.
+              </p>
+            </div>
+
+            {/* Feature 6 */}
+            <div className="rounded-2xl border border-gray-200/80 bg-[#f8f9fb] p-6 space-y-3 hover:border-indigo-300 transition-colors">
+              <div className="h-10 w-10 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shadow-2xs">
+                <Activity className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">
+                Real-Time Node Monitoring
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Instant heartbeat probes and telemetry keep track of node liveness. Built-in node failure simulation and reconciliation tools verify cluster fault tolerance.
+              </p>
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
+
+      {/* ------------------------------------------------------------- */}
+      {/* D. How It Works (4-Step Workflow) */}
+      {/* ------------------------------------------------------------- */}
+      <section id="how-it-works" className="py-20 bg-[#f8f9fb]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-14">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
+              Workflow
+            </h2>
+            <p className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900">
+              How CloudDump Works
+            </p>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              From initial ingestion to complete reconstruction, files pass through a deterministic four-stage lifecycle.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+            {/* Step 1 */}
+            <div className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-3 relative shadow-xs">
+              <span className="text-3xl font-extrabold text-indigo-600/30">
+                01
+              </span>
+              <h3 className="text-sm font-bold text-slate-900">
+                1. Upload a File
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Stream files via our web interface or resumable REST API. CloudDump establishes an upload session and computes payload parameters.
+              </p>
+            </div>
+
+            {/* Step 2 */}
+            <div className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-3 relative shadow-xs">
+              <span className="text-3xl font-extrabold text-indigo-600/30">
+                02
+              </span>
+              <h3 className="text-sm font-bold text-slate-900">
+                2. Divide into Chunks
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                The file is sliced into deterministic 4 MB blocks. Every individual chunk is stamped with a cryptographic SHA-256 checksum for verification.
+              </p>
+            </div>
+
+            {/* Step 3 */}
+            <div className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-3 relative shadow-xs">
+              <span className="text-3xl font-extrabold text-indigo-600/30">
+                03
+              </span>
+              <h3 className="text-sm font-bold text-slate-900">
+                3. Distribute Chunks
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Chunks are concurrently written across active storage nodes and connected Google Drive targets using maximum-available allocation.
+              </p>
+            </div>
+
+            {/* Step 4 */}
+            <div className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-3 relative shadow-xs">
+              <span className="text-3xl font-extrabold text-indigo-600/30">
+                04
+              </span>
+              <h3 className="text-sm font-bold text-slate-900">
+                4. On-Demand Retrieval
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                When requested, CloudDump fetches chunk fragments in parallel, verifies checksums, and seamlessly streams back the complete original file.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ------------------------------------------------------------- */}
+      {/* E. Infrastructure & Architecture Section */}
+      {/* ------------------------------------------------------------- */}
+      <section id="technology" className="py-20 bg-white border-t border-gray-200/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
+              System Architecture
+            </h2>
+            <p className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900">
+              Heterogeneous Node Topology
+            </p>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              CloudDump bridges local block devices and third-party cloud object storage into one virtualized storage pool.
+            </p>
+          </div>
+
+          <div className="bg-[#f8f9fb] border border-gray-200/80 rounded-2xl p-6 sm:p-8 space-y-8">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {/* Architecture Layer 1 */}
+              <div className="bg-white border border-gray-200/80 rounded-xl p-5 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-indigo-600 uppercase tracking-wider">
+                  <Database className="h-4 w-4" />
+                  <span>Metadata Ledger</span>
+                </div>
+                <h4 className="text-sm font-bold text-slate-900">PostgreSQL Repository</h4>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Stores file records, chunk manifests, replica topologies, and user authentication accounts with strict foreign key constraints.
+                </p>
+              </div>
+
+              {/* Architecture Layer 2 */}
+              <div className="bg-white border border-gray-200/80 rounded-xl p-5 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-indigo-600 uppercase tracking-wider">
+                  <RefreshCw className="h-4 w-4" />
+                  <span>Worker Orchestration</span>
+                </div>
+                <h4 className="text-sm font-bold text-slate-900">Redis Job Queue</h4>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Asynchronous workers handle chunk replication, node reconciliation, and background integrity scrubbing tasks.
+                </p>
+              </div>
+
+              {/* Architecture Layer 3 */}
+              <div className="bg-white border border-gray-200/80 rounded-xl p-5 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-indigo-600 uppercase tracking-wider">
+                  <Shield className="h-4 w-4" />
+                  <span>Security Perimeter</span>
+                </div>
+                <h4 className="text-sm font-bold text-slate-900">Session & OAuth Auth</h4>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Secured with HTTP-only cookies, Bearer tokens, and Google OAuth 2.0 PKCE state verification protecting sensitive credentials.
+                </p>
+              </div>
+            </div>
+
+            {/* Storage Targets Box */}
+            <div className="border-t border-gray-200/80 pt-6">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-4 text-center">
+                Supported Storage Targets
+              </h4>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div className="flex items-center gap-3 bg-white border border-gray-200/80 rounded-xl p-3 shadow-2xs">
+                  <HardDrive className="h-4 w-4 text-indigo-600" />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">Node 1 (Local)</div>
+                    <div className="text-[10px] text-slate-400">NVMe High-Speed</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 bg-white border border-gray-200/80 rounded-xl p-3 shadow-2xs">
+                  <HardDrive className="h-4 w-4 text-indigo-600" />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">Node 2 (Local)</div>
+                    <div className="text-[10px] text-slate-400">SSD Fast Tier</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 bg-white border border-gray-200/80 rounded-xl p-3 shadow-2xs">
+                  <HardDrive className="h-4 w-4 text-indigo-600" />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">Node 3 (Local)</div>
+                    <div className="text-[10px] text-slate-400">Bulk Storage</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 bg-white border border-gray-200/80 rounded-xl p-3 shadow-2xs">
+                  <Cloud className="h-4 w-4 text-emerald-600" />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">Google Drive</div>
+                    <div className="text-[10px] text-slate-400">OAuth API v3</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ------------------------------------------------------------- */}
+      {/* F. Final Call to Action Section */}
+      {/* ------------------------------------------------------------- */}
+      <section className="py-20 bg-indigo-600 text-white relative overflow-hidden">
+        {/* Subtle pattern */}
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
+          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
+            Ready to experience distributed storage?
+          </h2>
+          <p className="max-w-xl mx-auto text-sm sm:text-base text-indigo-100 leading-relaxed">
+            Create an account in seconds and pool your storage resources into a single resilient drive.
+          </p>
+          <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <Link
+              href={isAuthenticated ? "/dashboard" : "/signup"}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-indigo-900 bg-white hover:bg-indigo-50 rounded-xl shadow-md transition-all cursor-pointer"
+            >
+              <span>{isAuthenticated ? "Go to Dashboard" : "Create Your Free Account"}</span>
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* ------------------------------------------------------------- */}
+      {/* G. Clean SaaS Footer */}
+      {/* ------------------------------------------------------------- */}
+      <footer className="bg-white border-t border-gray-200/80 py-12 text-slate-600 text-xs">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-8 border-b border-gray-100">
+            {/* Brand */}
+            <div className="space-y-2">
+              <Link href="/" className="flex items-center gap-2.5">
+                <div className="relative flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 shadow-sm">
+                  <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-sm bg-purple-500 opacity-90" />
+                  <div className="h-2.5 w-2.5 rounded-xs bg-white" />
+                </div>
+                <span className="text-base font-bold tracking-tight text-slate-900">
+                  CloudDump
+                </span>
+              </Link>
+              <p className="text-xs text-slate-500 max-w-sm leading-relaxed">
+                Distributed heterogeneous cloud storage pool combining local nodes and Google Drive into one secure filesystem.
+              </p>
+            </div>
+
+            {/* Quick Links */}
+            <div className="flex flex-wrap items-center gap-6 text-xs font-semibold text-slate-600">
+              <Link href="/dashboard" className="hover:text-slate-900 transition-colors">
+                Dashboard
+              </Link>
+              <Link href="/files" className="hover:text-slate-900 transition-colors">
+                Files
+              </Link>
+              <Link href="/upload" className="hover:text-slate-900 transition-colors">
+                Upload
+              </Link>
+              <Link href="/nodes" className="hover:text-slate-900 transition-colors">
+                Nodes
+              </Link>
+              <Link href="/terms" className="hover:text-slate-900 transition-colors">
+                Terms of Service
+              </Link>
+              <Link href="/privacy" className="hover:text-slate-900 transition-colors">
+                Privacy Policy
+              </Link>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-slate-500 text-[11px]">
+            <div>
+              © {new Date().getFullYear()} CloudDump Inc. All rights reserved.
+            </div>
+            <div className="flex items-center gap-4">
+              <span>Status: Operational</span>
+              <span>·</span>
+              <Link href="/api/health" className="hover:underline">
+                API Telemetry
+              </Link>
+            </div>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

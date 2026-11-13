@@ -38,6 +38,7 @@ func TestUploadsAPI_LifecycleAndResume(t *testing.T) {
 	})
 
 	initReq := httptest.NewRequest(http.MethodPost, "/api/uploads", bytes.NewReader(initPayload))
+	initReq.Header.Set("X-User-ID", "test_user")
 	initRec := httptest.NewRecorder()
 	router.ServeHTTP(initRec, initReq)
 
@@ -59,6 +60,7 @@ func TestUploadsAPI_LifecycleAndResume(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		payload := bytes.Repeat([]byte{byte(i + 1)}, int(chunkSize))
 		chunkReq := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/uploads/%s/chunks/%d", uploadID, i), bytes.NewReader(payload))
+		chunkReq.Header.Set("X-User-ID", "test_user")
 		chunkRec := httptest.NewRecorder()
 		router.ServeHTTP(chunkRec, chunkReq)
 
@@ -69,6 +71,7 @@ func TestUploadsAPI_LifecycleAndResume(t *testing.T) {
 
 	// 3. Query status API to inspect progress & missing chunks
 	statusReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/uploads/%s", uploadID), nil)
+	statusReq.Header.Set("X-User-ID", "test_user")
 	statusRec := httptest.NewRecorder()
 	router.ServeHTTP(statusRec, statusReq)
 
@@ -92,6 +95,7 @@ func TestUploadsAPI_LifecycleAndResume(t *testing.T) {
 	// 4. Test Idempotency: Re-uploading chunk 0 should not fail or duplicate
 	dupPayload := bytes.Repeat([]byte("A"), int(chunkSize))
 	dupReq := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/uploads/%s/chunks/0", uploadID), bytes.NewReader(dupPayload))
+	dupReq.Header.Set("X-User-ID", "test_user")
 	dupRec := httptest.NewRecorder()
 	router.ServeHTTP(dupRec, dupReq)
 
@@ -103,6 +107,7 @@ func TestUploadsAPI_LifecycleAndResume(t *testing.T) {
 	for i := progress.NextExpected; i < totalChunks; i++ {
 		payload := bytes.Repeat([]byte{byte(i + 1)}, int(chunkSize))
 		chunkReq := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/uploads/%s/chunks/%d", uploadID, i), bytes.NewReader(payload))
+		chunkReq.Header.Set("X-User-ID", "test_user")
 		chunkRec := httptest.NewRecorder()
 		router.ServeHTTP(chunkRec, chunkReq)
 
@@ -121,6 +126,7 @@ func TestUploadsAPI_LifecycleAndResume(t *testing.T) {
 
 	// 6. Verify final status is COMPLETED
 	finalReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/uploads/%s", uploadID), nil)
+	finalReq.Header.Set("X-User-ID", "test_user")
 	finalRec := httptest.NewRecorder()
 	router.ServeHTTP(finalRec, finalReq)
 
@@ -148,6 +154,7 @@ func TestUploadsAPI_CancelSession(t *testing.T) {
 	})
 
 	initReq := httptest.NewRequest(http.MethodPost, "/api/uploads", bytes.NewReader(initPayload))
+	initReq.Header.Set("X-User-ID", "test_user")
 	initRec := httptest.NewRecorder()
 	router.ServeHTTP(initRec, initReq)
 
@@ -156,11 +163,13 @@ func TestUploadsAPI_CancelSession(t *testing.T) {
 
 	// Upload chunk 0
 	chunkReq := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/uploads/%s/chunks/0", summary.UploadID), bytes.NewReader(bytes.Repeat([]byte("X"), int(chunkSize))))
+	chunkReq.Header.Set("X-User-ID", "test_user")
 	chunkRec := httptest.NewRecorder()
 	router.ServeHTTP(chunkRec, chunkReq)
 
 	// Cancel
 	cancelReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/uploads/%s/cancel", summary.UploadID), nil)
+	cancelReq.Header.Set("X-User-ID", "test_user")
 	cancelRec := httptest.NewRecorder()
 	router.ServeHTTP(cancelRec, cancelReq)
 
@@ -170,6 +179,7 @@ func TestUploadsAPI_CancelSession(t *testing.T) {
 
 	// Further chunk uploads should fail with 409 Conflict
 	afterReq := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/uploads/%s/chunks/1", summary.UploadID), bytes.NewReader(bytes.Repeat([]byte("Y"), int(chunkSize))))
+	afterReq.Header.Set("X-User-ID", "test_user")
 	afterRec := httptest.NewRecorder()
 	router.ServeHTTP(afterRec, afterReq)
 

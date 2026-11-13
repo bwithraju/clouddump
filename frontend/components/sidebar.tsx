@@ -38,7 +38,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   const usedPercent = totalCapacity > 0 ? Math.min(100, Math.round((usedCapacity / totalCapacity) * 100)) : 0;
 
   const navItems = [
-    { name: "Dashboard", href: "/", icon: LayoutDashboard },
+    { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
     { name: "My files", href: "/files", icon: FolderOpen },
     { name: "Upload", href: "/upload", icon: UploadCloud },
     { name: "Nodes & Storage", href: "/nodes", icon: HardDrive },
@@ -55,7 +55,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
       <div className="space-y-6">
         {/* Brand / Logo Header */}
         <div className="flex items-center justify-between px-2">
-          <Link href="/" className="flex items-center gap-2.5 group">
+          <Link href="/dashboard" className="flex items-center gap-2.5 group">
             {/* BacCloud-style dual square brand mark */}
             <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 shadow-sm transition-transform group-hover:scale-105">
               <span className="absolute -top-1 -right-1 h-3 w-3 rounded-sm bg-purple-500 opacity-90" />
@@ -84,8 +84,8 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive =
-              item.href === "/"
-                ? pathname === "/"
+              item.href === "/dashboard"
+                ? pathname === "/dashboard"
                 : pathname === item.href || pathname.startsWith(`${item.href}/`);
 
             return (

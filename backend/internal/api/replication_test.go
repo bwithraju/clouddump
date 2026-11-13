@@ -33,6 +33,7 @@ func uploadMultipartFileWithReplication(t *testing.T, router http.Handler, filen
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.Header.Set("X-Filename", filename)
 	req.Header.Set("X-File-Size", strconv.Itoa(len(data)))
+	req.Header.Set("X-User-ID", "test_user")
 	if replicationFactor > 0 {
 		req.Header.Set("X-Replication-Factor", strconv.Itoa(replicationFactor))
 	}
@@ -76,6 +77,7 @@ func TestReplicationAPI_FailoverAndReconstruction(t *testing.T) {
 
 	// 2. Verify metadata tracks primary and replicas on distinct nodes
 	reqDetails := httptest.NewRequest(http.MethodGet, "/api/files/"+fileID, nil)
+	reqDetails.Header.Set("X-User-ID", "test_user")
 	recDetails := httptest.NewRecorder()
 	router.ServeHTTP(recDetails, reqDetails)
 	if recDetails.Code != http.StatusOK {
@@ -118,6 +120,7 @@ func TestReplicationAPI_FailoverAndReconstruction(t *testing.T) {
 	// 3. Take primary node OFFLINE
 	failPayload, _ := json.Marshal(SimulateFailureRequest{Offline: true})
 	reqFail := httptest.NewRequest(http.MethodPost, "/api/nodes/"+primaryNode+"/simulate-failure", bytes.NewReader(failPayload))
+	reqFail.Header.Set("X-User-ID", "test_user")
 	recFail := httptest.NewRecorder()
 	router.ServeHTTP(recFail, reqFail)
 	if recFail.Code != http.StatusOK {
@@ -126,6 +129,7 @@ func TestReplicationAPI_FailoverAndReconstruction(t *testing.T) {
 
 	// Verify primary node is offline in pool stats
 	reqStats := httptest.NewRequest(http.MethodGet, "/api/nodes/stats", nil)
+	reqStats.Header.Set("X-User-ID", "test_user")
 	recStats := httptest.NewRecorder()
 	router.ServeHTTP(recStats, reqStats)
 	var stats storage.PoolStats
@@ -137,6 +141,7 @@ func TestReplicationAPI_FailoverAndReconstruction(t *testing.T) {
 	// 4. Download file while primary node is offline
 	// Because chunk 0 has its replica on an online node, the file download MUST succeed!
 	reqDl := httptest.NewRequest(http.MethodGet, "/api/files/"+fileID+"/download", nil)
+	reqDl.Header.Set("X-User-ID", "test_user")
 	recDl := httptest.NewRecorder()
 	router.ServeHTTP(recDl, reqDl)
 
@@ -158,6 +163,7 @@ func TestReplicationAPI_FailoverAndReconstruction(t *testing.T) {
 
 	// 6. Now take replica node OFFLINE as well (both copies offline)
 	reqFailRep := httptest.NewRequest(http.MethodPost, "/api/nodes/"+replicaNode+"/simulate-failure", bytes.NewReader(failPayload))
+	reqFailRep.Header.Set("X-User-ID", "test_user")
 	recFailRep := httptest.NewRecorder()
 	router.ServeHTTP(recFailRep, reqFailRep)
 	if recFailRep.Code != http.StatusOK {
@@ -174,6 +180,7 @@ func TestReplicationAPI_FailoverAndReconstruction(t *testing.T) {
 	// 7. Restore replica node back ONLINE
 	restorePayload, _ := json.Marshal(SimulateFailureRequest{Offline: false})
 	reqRestore := httptest.NewRequest(http.MethodPost, "/api/nodes/"+replicaNode+"/simulate-failure", bytes.NewReader(restorePayload))
+	reqRestore.Header.Set("X-User-ID", "test_user")
 	recRestore := httptest.NewRecorder()
 	router.ServeHTTP(recRestore, reqRestore)
 	if recRestore.Code != http.StatusOK {

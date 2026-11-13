@@ -56,7 +56,8 @@ func (h *UploadsHandler) InitSession(w http.ResponseWriter, r *http.Request) {
 
 	userID := auth.GetEffectiveUserID(r)
 	if userID == "" {
-		userID = "default_user"
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
 	}
 
 	session, err := h.uploadManager.CreateSession(r.Context(), userID, req.Filename, req.MimeType, req.Size, req.ChunkSize)
@@ -98,7 +99,11 @@ func (h *UploadsHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID != "" && session.UserID != "" && session.UserID != userID {
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+	if session.UserID != "" && session.UserID != userID {
 		http.Error(w, "forbidden: access denied", http.StatusForbidden)
 		return
 	}
@@ -142,7 +147,11 @@ func (h *UploadsHandler) UploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID != "" && session.UserID != "" && session.UserID != userID {
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+	if session.UserID != "" && session.UserID != userID {
 		http.Error(w, "forbidden: access denied", http.StatusForbidden)
 		return
 	}
@@ -208,7 +217,11 @@ func (h *UploadsHandler) CancelSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID != "" && session.UserID != "" && session.UserID != userID {
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+	if session.UserID != "" && session.UserID != userID {
 		http.Error(w, "forbidden: access denied", http.StatusForbidden)
 		return
 	}
@@ -239,7 +252,8 @@ func (h *UploadsHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 
 	userID := auth.GetEffectiveUserID(r)
 	if userID == "" {
-		userID = "default_user"
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
 	}
 	sessions := h.uploadManager.ListSessions(userID)
 

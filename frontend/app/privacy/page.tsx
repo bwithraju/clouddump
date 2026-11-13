@@ -45,7 +45,7 @@ export default function PrivacyPolicyPage() {
             </div>
           </div>
           <Link
-            href="/"
+            href="/dashboard"
             className="inline-flex items-center gap-2 self-start sm:self-auto px-3.5 py-1.5 text-xs font-medium text-slate-600 bg-gray-50 hover:bg-gray-100 border border-gray-200/80 rounded-lg transition-colors"
           >
             <ArrowLeft className="h-3.5 w-3.5" />

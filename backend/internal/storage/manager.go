@@ -372,7 +372,7 @@ func (m *StorageManager) ReconcileNodeFailures(ctx context.Context, repo databas
 	}
 
 	// 2. Check currently DEGRADED files to see if their nodes are all back online
-	allFiles, err := repo.Files().ListFilesByUser(ctx, "default_user")
+	allFiles, err := repo.Files().ListFilesByUser(ctx, "")
 	if err == nil {
 		for _, f := range allFiles {
 			if f.Status == "DEGRADED" && !degradedSet[f.ID] {
