@@ -31,6 +31,13 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           <span>CloudDump · Distributed Heterogeneous Cloud Storage Pool</span>
           <span className="text-gray-300">·</span>
           <Link
+            href="/terms"
+            className="text-indigo-600 hover:text-indigo-800 hover:underline transition-colors"
+          >
+            Terms of Service
+          </Link>
+          <span className="text-gray-300">·</span>
+          <Link
             href="/privacy"
             className="text-indigo-600 hover:text-indigo-800 hover:underline transition-colors"
           >
