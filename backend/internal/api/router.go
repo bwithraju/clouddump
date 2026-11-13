@@ -190,6 +190,9 @@ func NewRouter(configs ...RouterConfig) http.Handler {
 		// Register OAuth and Google Drive endpoints if OAuthHandler is provided
 		if cfg.OAuthHandler != nil {
 			oh := cfg.OAuthHandler
+			if authService != nil {
+				oh.SetAuthService(authService)
+			}
 			mux.HandleFunc("GET /api/oauth/google/auth-url", oh.GetAuthURL)
 			mux.HandleFunc("GET /api/oauth/google/callback", oh.Callback)
 			mux.HandleFunc("POST /api/oauth/google/callback", wrapAuth(oh.Callback))

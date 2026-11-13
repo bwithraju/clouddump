@@ -103,6 +103,14 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*datab
 	return user, session, nil
 }
 
+// CreateSessionForUser generates an active authenticated session for an existing user.
+func (s *AuthService) CreateSessionForUser(userID string) (*Session, error) {
+	if s == nil || s.sessionStore == nil {
+		return nil, errors.New("auth service or session store not initialized")
+	}
+	return s.sessionStore.CreateSession(userID)
+}
+
 // ValidateSession resolves an active session token to its corresponding User.
 func (s *AuthService) ValidateSession(ctx context.Context, token string) (*database.User, error) {
 	sess, err := s.sessionStore.GetSession(token)

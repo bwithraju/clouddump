@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -50,6 +51,29 @@ func setupGDriveTestEnvironment(t *testing.T) *gdriveTestEnvironment {
 				"refresh_token": "mock_drive_refresh_token_67890",
 				"token_type":    "Bearer",
 				"expires_in":    3600,
+			})
+			return
+		}
+
+		// Mock Userinfo: GET /userinfo
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/userinfo") {
+			w.Header().Set("Content-Type", "application/json")
+			userEmail := r.URL.Query().Get("email")
+			if userEmail == "" {
+				userEmail = r.Header.Get("X-Mock-Email")
+			}
+			if userEmail == "fail" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if userEmail == "" {
+				userEmail = "mock_gdrive_user@example.com"
+			}
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"id":    "google_sub_987654321",
+				"email": userEmail,
+				"name":  "Mock Google User",
 			})
 			return
 		}
@@ -205,7 +229,9 @@ func setupGDriveTestEnvironment(t *testing.T) *gdriveTestEnvironment {
 	reconstructor, _ := chunks.NewFileReconstructor(mgr)
 	oauthService := auth.NewOAuthService(customOAuthConf, repo.OAuthTokens())
 	oauthHandler := NewOAuthHandler(oauthService, mgr, repo, distributor)
+	oauthHandler.SetAuthService(authService)
 	SetDriveAPIBaseURLForTest(mockServer.URL)
+	SetUserInfoEndpointForTest(mockServer.URL + "/userinfo")
 	fileHandler := NewFileHandler(mgr, distributor, reconstructor, repo, chunkSize)
 	nodesHandler := NewNodesHandler(mgr, repo)
 	uploadManager := uploads.NewUploadManager(mgr, repo, chunkSize)
@@ -633,5 +659,137 @@ func TestGDrive_FileBrowsingAndImport(t *testing.T) {
 	expectedPayload := bytes.Repeat([]byte("GDriveFileData123!"), 7281)
 	if !bytes.Equal(expectedPayload, dlRec.Body.Bytes()) {
 		t.Errorf("imported downloaded payload is not identical to Google Drive original stream")
+	}
+}
+
+// 6. Test Account Linking: Unauthenticated callback with existing email links to existing CloudDump user
+func TestGDrive_OAuthUserResolution_AccountLinking(t *testing.T) {
+	env := setupGDriveTestEnvironment(t)
+	defer env.gdriveServer.Close()
+
+	ctx := context.Background()
+	// Existing user registered in CloudDump
+	existingUser, _, err := env.authService.Register(ctx, "mock_gdrive_user@example.com", "securePass123!", "Linked Account User")
+	if err != nil {
+		t.Fatalf("failed registering existing user: %v", err)
+	}
+
+	// Browser GET redirect arrives from Google with state="anon:99999" (user initiated while not logged in)
+	req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback?code=mock_oauth_code&state=anon:99999", nil)
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("expected 307 redirect, got %d", rec.Code)
+	}
+
+	redirectLocation := rec.Header().Get("Location")
+	if !strings.Contains(redirectLocation, "gdrive=connected") {
+		t.Fatalf("expected redirect with gdrive=connected, got: %s", redirectLocation)
+	}
+
+	// Verify token was saved under the EXISTING user's ID (not "default_user", not Google ID)
+	tok, err := env.oauthService.GetUserToken(ctx, existingUser.ID, auth.ProviderGoogleDrive)
+	if err != nil {
+		t.Fatalf("expected token saved for existing user %s: %v", existingUser.ID, err)
+	}
+	if tok == nil || tok.AccessToken == "" {
+		t.Errorf("invalid token retrieved: %+v", tok)
+	}
+
+	// Verify session cookie was set for this user
+	cookies := rec.Result().Cookies()
+	var sessionCookie *http.Cookie
+	for _, c := range cookies {
+		if c.Name == auth.SessionCookieName {
+			sessionCookie = c
+			break
+		}
+	}
+	if sessionCookie == nil || sessionCookie.Value == "" {
+		t.Fatalf("expected session cookie %s to be set in response", auth.SessionCookieName)
+	}
+
+	// Validate session belongs to existingUser
+	userFromSession, err := env.authService.ValidateSession(ctx, sessionCookie.Value)
+	if err != nil {
+		t.Fatalf("failed validating session from cookie: %v", err)
+	}
+	if userFromSession.ID != existingUser.ID {
+		t.Errorf("expected session user ID %s, got %s", existingUser.ID, userFromSession.ID)
+	}
+}
+
+// 7. Test New User Creation: Unauthenticated callback creates new CloudDump user from Google profile
+func TestGDrive_OAuthUserResolution_NewUserCreation(t *testing.T) {
+	env := setupGDriveTestEnvironment(t)
+	defer env.gdriveServer.Close()
+
+	ctx := context.Background()
+	newEmail := "brand_new_google_user@example.com"
+
+	// Verify user does not exist beforehand
+	_, err := env.repo.Users().GetUserByEmail(ctx, newEmail)
+	if !errors.Is(err, database.ErrNotFound) && err == nil {
+		t.Fatalf("user %s should not exist prior to test", newEmail)
+	}
+
+	// Browser GET callback with query param instructing mock userinfo to return newEmail
+	SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=%s", env.gdriveServer.URL, newEmail))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback?code=mock_oauth_code&state=anon:88888", nil)
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("expected 307 redirect, got %d", rec.Code)
+	}
+
+	redirectLocation := rec.Header().Get("Location")
+	if !strings.Contains(redirectLocation, "gdrive=connected") {
+		t.Fatalf("expected redirect with gdrive=connected, got: %s", redirectLocation)
+	}
+
+	// Verify user was automatically created in database
+	createdUser, err := env.repo.Users().GetUserByEmail(ctx, newEmail)
+	if err != nil || createdUser == nil {
+		t.Fatalf("expected user to be created in users table for %s: %v", newEmail, err)
+	}
+	if !strings.HasPrefix(createdUser.ID, "usr_") {
+		t.Errorf("expected user ID with usr_ prefix, got %s", createdUser.ID)
+	}
+
+	// Verify OAuth token was associated with the new user's ID
+	tok, err := env.oauthService.GetUserToken(ctx, createdUser.ID, auth.ProviderGoogleDrive)
+	if err != nil || tok == nil {
+		t.Fatalf("expected oauth token saved for new user %s: %v", createdUser.ID, err)
+	}
+
+	// Verify user exists in users table and foreign key integrity holds
+	dbUser, err := env.repo.Users().GetUserByID(ctx, createdUser.ID)
+	if err != nil || dbUser == nil {
+		t.Fatalf("user record must exist in users table: %v", err)
+	}
+}
+
+// 8. Test Graceful Unauthenticated Callback Rejection when profile cannot be determined
+func TestGDrive_OAuthUserResolution_UnauthenticatedGraceful(t *testing.T) {
+	env := setupGDriveTestEnvironment(t)
+	defer env.gdriveServer.Close()
+
+	// Direct mock userinfo to fail
+	SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=fail", env.gdriveServer.URL))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback?code=mock_oauth_code&state=anon:77777", nil)
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("expected 307 redirect, got %d", rec.Code)
+	}
+
+	loc := rec.Header().Get("Location")
+	if !strings.Contains(loc, "gdrive_error=") || !strings.Contains(loc, "authentication_required") {
+		t.Fatalf("expected gdrive_error with authentication_required, got: %s", loc)
 	}
 }

@@ -193,6 +193,7 @@ func main() {
 	googleOAuthConfig := auth.NewGoogleOAuthConfig()
 	oauthService := auth.NewOAuthService(googleOAuthConfig, repo.OAuthTokens())
 	oauthHandler := api.NewOAuthHandler(oauthService, mgr, repo, parallelUploader)
+	oauthHandler.SetAuthService(authService)
 
 	// 6. Initialize Redis / Background Job Queue & Workers
 	var jobQueue jobs.JobQueue

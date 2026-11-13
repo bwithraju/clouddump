@@ -19,9 +19,11 @@ var (
 )
 
 const (
-	GoogleDriveFileScope = "https://www.googleapis.com/auth/drive.file"
-	GoogleDriveScope     = "https://www.googleapis.com/auth/drive"
-	ProviderGoogleDrive  = "google_drive"
+	GoogleDriveFileScope  = "https://www.googleapis.com/auth/drive.file"
+	GoogleDriveScope      = "https://www.googleapis.com/auth/drive"
+	GoogleUserInfoEmail   = "https://www.googleapis.com/auth/userinfo.email"
+	GoogleUserInfoProfile = "https://www.googleapis.com/auth/userinfo.profile"
+	ProviderGoogleDrive   = "google_drive"
 )
 
 // GoogleOAuthConfig holds OAuth 2.0 configuration for Google Drive.
@@ -46,7 +48,13 @@ func NewGoogleOAuthConfig() *GoogleOAuthConfig {
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
 		RedirectURL:  redirectURI,
-		Scopes:       []string{GoogleDriveScope, GoogleDriveFileScope},
+		Scopes: []string{
+			GoogleDriveScope,
+			GoogleDriveFileScope,
+			GoogleUserInfoEmail,
+			GoogleUserInfoProfile,
+			"openid",
+		},
 		Endpoint:     google.Endpoint,
 	}
 

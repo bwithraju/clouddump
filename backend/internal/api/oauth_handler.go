@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,10 +28,16 @@ import (
 // and Google Drive file browsing / importing into the distributed storage pool.
 type OAuthHandler struct {
 	oauthService     *auth.OAuthService
+	authService      *auth.AuthService
 	storageManager   *storage.StorageManager
 	repo             database.Repository
 	chunkDistributor ChunkDistributorInterface
 	defaultChunkSize int64
+}
+
+// SetAuthService wires the application auth service to enable session creation and account linking.
+func (h *OAuthHandler) SetAuthService(service *auth.AuthService) {
+	h.authService = service
 }
 
 // NewOAuthHandler constructs an OAuthHandler.
@@ -81,13 +89,13 @@ func (h *OAuthHandler) GetAuthURL(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID == "" {
-		userID = "default_user"
-	}
-
 	state := r.URL.Query().Get("state")
 	if state == "" {
-		state = fmt.Sprintf("%s:%d", userID, time.Now().UnixNano())
+		if userID != "" && userID != "default_user" && userID != "anon" {
+			state = fmt.Sprintf("%s:%d", userID, time.Now().UnixNano())
+		} else {
+			state = fmt.Sprintf("anon:%d", time.Now().UnixNano())
+		}
 	}
 
 	authURL := conf.AuthCodeURL(state)
@@ -97,6 +105,186 @@ func (h *OAuthHandler) GetAuthURL(w http.ResponseWriter, r *http.Request) {
 		AuthURL:    authURL,
 		Configured: true,
 	})
+}
+
+// GoogleUserInfo represents basic profile details retrieved from Google APIs during OAuth flow.
+type GoogleUserInfo struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	Name  string `json:"name"`
+}
+
+var (
+	userinfoEndpoint = "https://www.googleapis.com/oauth2/v2/userinfo"
+)
+
+// SetUserInfoEndpointForTest allows tests to point Google userinfo REST calls to a mock server.
+func SetUserInfoEndpointForTest(endpoint string) {
+	userinfoEndpoint = endpoint
+}
+
+// fetchGoogleUserInfo retrieves the authenticated user's email and name from Google APIs.
+func (h *OAuthHandler) fetchGoogleUserInfo(ctx context.Context, client *http.Client) (*GoogleUserInfo, error) {
+	if client == nil {
+		return nil, errors.New("client is nil")
+	}
+
+	// Strategy 1: Google OAuth2 userinfo endpoint
+	if userinfoEndpoint != "" {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, userinfoEndpoint, nil)
+		if err == nil {
+			resp, err := client.Do(req)
+			if err == nil {
+				defer resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					var info GoogleUserInfo
+					if err := json.NewDecoder(resp.Body).Decode(&info); err == nil && info.Email != "" {
+						return &info, nil
+					}
+				}
+			}
+		}
+	}
+
+	// Strategy 2: Google Drive v3 About endpoint (fields=user)
+	aboutURL := fmt.Sprintf("%s/about?fields=user", defaultDriveAPIBase)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, aboutURL, nil)
+	if err == nil {
+		resp, err := client.Do(req)
+		if err == nil {
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				var driveAbout struct {
+					User struct {
+						DisplayName  string `json:"displayName"`
+						EmailAddress string `json:"emailAddress"`
+						PermissionID string `json:"permissionId"`
+					} `json:"user"`
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&driveAbout); err == nil && driveAbout.User.EmailAddress != "" {
+					return &GoogleUserInfo{
+						ID:    driveAbout.User.PermissionID,
+						Email: driveAbout.User.EmailAddress,
+						Name:  driveAbout.User.DisplayName,
+					}, nil
+				}
+			}
+		}
+	}
+
+	return nil, errors.New("unable to retrieve google account user info")
+}
+
+// resolveCloudDumpUser identifies or establishes the CloudDump user for OAuth token association.
+// 1. Existing authenticated request context or session cookie.
+// 2. Verified user ID in state parameter.
+// 3. Account-linking: Lookup existing CloudDump user by Google email.
+// 4. User creation: Register new CloudDump user with existing auth architecture.
+func (h *OAuthHandler) resolveCloudDumpUser(
+	ctx context.Context,
+	r *http.Request,
+	state string,
+	client *http.Client,
+) (*database.User, error) {
+	// 1. Check active authenticated session in request
+	userID := auth.GetEffectiveUserID(r)
+	if userID != "" && userID != "default_user" && userID != "anon" {
+		if h.repo != nil && h.repo.Users() != nil {
+			user, err := h.repo.Users().GetUserByID(ctx, userID)
+			if err == nil && user != nil {
+				return user, nil
+			}
+		}
+	}
+
+	// 2. Check user ID in OAuth state parameter
+	if state != "" {
+		parts := strings.Split(state, ":")
+		if len(parts) > 0 {
+			stateUserID := strings.TrimSpace(parts[0])
+			if stateUserID != "" && stateUserID != "default_user" && stateUserID != "anon" {
+				if h.repo != nil && h.repo.Users() != nil {
+					user, err := h.repo.Users().GetUserByID(ctx, stateUserID)
+					if err == nil && user != nil {
+						return user, nil
+					}
+				}
+			}
+		}
+	}
+
+	// 3. User is unauthenticated or session record is missing.
+	// Query Google user profile for account-linking or new user registration.
+	if client != nil && h.repo != nil && h.repo.Users() != nil {
+		gInfo, err := h.fetchGoogleUserInfo(ctx, client)
+		if err == nil && gInfo != nil && gInfo.Email != "" {
+			normalizedEmail := strings.TrimSpace(strings.ToLower(gInfo.Email))
+
+			// Check for existing account by email (Account Linking)
+			existingUser, err := h.repo.Users().GetUserByEmail(ctx, normalizedEmail)
+			if err == nil && existingUser != nil {
+				return existingUser, nil
+			}
+
+			// No existing user found -> Create user account using existing authentication architecture
+			now := time.Now().UTC()
+			newUserID := fmt.Sprintf("usr_%d", now.UnixNano())
+
+			randomBytes := make([]byte, 24)
+			_, _ = rand.Read(randomBytes)
+			pwdHash, hashErr := auth.HashPassword(hex.EncodeToString(randomBytes))
+			if hashErr != nil {
+				return nil, fmt.Errorf("failed to hash password: %w", hashErr)
+			}
+
+			name := strings.TrimSpace(gInfo.Name)
+			if name == "" {
+				name = strings.Split(normalizedEmail, "@")[0]
+			}
+
+			newUser := &database.User{
+				ID:           newUserID,
+				Email:        normalizedEmail,
+				PasswordHash: pwdHash,
+				Name:         name,
+				CreatedAt:    now,
+				UpdatedAt:    now,
+			}
+
+			if err := h.repo.Users().CreateUser(ctx, newUser); err != nil {
+				// Race condition fallback: check if user was created concurrently
+				if user, getErr := h.repo.Users().GetUserByEmail(ctx, normalizedEmail); getErr == nil && user != nil {
+					return user, nil
+				}
+				return nil, fmt.Errorf("failed to create user account: %w", err)
+			}
+
+			return newUser, nil
+		}
+	}
+
+	return nil, errors.New("unauthenticated: no active session or matching user found")
+}
+
+// issueUserSessionCookie issues an HTTP-only session cookie for the resolved user if authService is wired.
+func (h *OAuthHandler) issueUserSessionCookie(w http.ResponseWriter, r *http.Request, userID string) *auth.Session {
+	if h.authService == nil {
+		return nil
+	}
+	session, err := h.authService.CreateSessionForUser(userID)
+	if err != nil || session == nil {
+		return nil
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     auth.SessionCookieName,
+		Value:    session.Token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   isSecureRequest(r),
+		SameSite: http.SameSiteLaxMode,
+		Expires:  session.ExpiresAt,
+	})
+	return session
 }
 
 // CallbackRequest payload for POST /api/oauth/google/callback.
@@ -130,16 +318,6 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		}
 
 		state := r.URL.Query().Get("state")
-		userID := auth.GetEffectiveUserID(r)
-		if userID == "" && state != "" {
-			parts := strings.Split(state, ":")
-			if len(parts) > 0 && parts[0] != "" {
-				userID = parts[0]
-			}
-		}
-		if userID == "" {
-			userID = "default_user"
-		}
 
 		tok, err := h.oauthService.GetGoogleConfig().ExchangeCode(r.Context(), code)
 		if err != nil {
@@ -147,25 +325,35 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := h.oauthService.SaveUserToken(r.Context(), userID, auth.ProviderGoogleDrive, tok); err != nil {
+		client := h.oauthService.GetGoogleConfig().Client(r.Context(), tok)
+		resolvedUser, err := h.resolveCloudDumpUser(r.Context(), r, state, client)
+		if err != nil {
+			http.Redirect(w, r, fmt.Sprintf("%s/nodes?gdrive_error=%s", frontendURL, url.QueryEscape("authentication_required: please sign in to CloudDump first")), http.StatusTemporaryRedirect)
+			return
+		}
+
+		if err := h.oauthService.SaveUserToken(r.Context(), resolvedUser.ID, auth.ProviderGoogleDrive, tok); err != nil {
 			http.Redirect(w, r, fmt.Sprintf("%s/nodes?gdrive_error=%s", frontendURL, url.QueryEscape(err.Error())), http.StatusTemporaryRedirect)
 			return
 		}
 
+		// Issue session cookie so browser is authenticated as resolvedUser
+		h.issueUserSessionCookie(w, r, resolvedUser.ID)
+
 		// Auto-register a default Google Drive storage node if none exists yet for this user
-		nodeID := fmt.Sprintf("gdrive_%s", sanitizeID(userID))
+		nodeID := fmt.Sprintf("gdrive_%s", sanitizeID(resolvedUser.ID))
 		if existing, err := h.storageManager.GetNode(nodeID); err != nil || existing == nil {
-			if client, err := h.oauthService.GetAuthenticatedClient(r.Context(), userID, auth.ProviderGoogleDrive); err == nil {
-				if driveProvider, err := providers.NewGoogleDriveProvider(providers.GoogleDriveConfig{Client: client}); err == nil {
+			if driveClient, err := h.oauthService.GetAuthenticatedClient(r.Context(), resolvedUser.ID, auth.ProviderGoogleDrive); err == nil {
+				if driveProvider, err := providers.NewGoogleDriveProvider(providers.GoogleDriveConfig{Client: driveClient}); err == nil {
 					if node, err := storage.NewStorageNode(nodeID, "Google Drive Node", driveProvider); err == nil {
-						node.SetUserID(userID)
+						node.SetUserID(resolvedUser.ID)
 						_ = h.storageManager.RegisterNode(node)
 						totCap, _ := driveProvider.GetTotalCapacity(r.Context())
 						availCap, _ := driveProvider.GetAvailableCapacity(r.Context())
 						now := time.Now().UTC()
 						_ = h.repo.Nodes().CreateNode(r.Context(), &database.StorageNodeRecord{
 							ID:                node.ID,
-							UserID:            userID,
+							UserID:            resolvedUser.ID,
 							Provider:          "google_drive",
 							Name:              node.Name,
 							TotalCapacity:     totCap,
@@ -186,11 +374,6 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 
 	// Case 2: Programmatic POST with JSON Body
 	if r.Method == http.MethodPost {
-		userID := auth.GetEffectiveUserID(r)
-		if userID == "" {
-			userID = "default_user"
-		}
-
 		var req CallbackRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, fmt.Sprintf("invalid payload: %v", err), http.StatusBadRequest)
@@ -208,9 +391,27 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := h.oauthService.SaveUserToken(r.Context(), userID, auth.ProviderGoogleDrive, tok); err != nil {
+		client := h.oauthService.GetGoogleConfig().Client(r.Context(), tok)
+		resolvedUser, err := h.resolveCloudDumpUser(r.Context(), r, req.State, client)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"error":   "unauthorized",
+				"message": "authentication required to link Google Drive",
+			})
+			return
+		}
+
+		if err := h.oauthService.SaveUserToken(r.Context(), resolvedUser.ID, auth.ProviderGoogleDrive, tok); err != nil {
 			http.Error(w, fmt.Sprintf("failed to save token: %v", err), http.StatusInternalServerError)
 			return
+		}
+
+		session := h.issueUserSessionCookie(w, r, resolvedUser.ID)
+		var sessionToken string
+		if session != nil {
+			sessionToken = session.Token
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -218,7 +419,10 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"status":     "CONNECTED",
 			"provider":   auth.ProviderGoogleDrive,
+			"user_id":    resolvedUser.ID,
+			"email":      resolvedUser.Email,
 			"expires_at": tok.Expiry,
+			"token":      sessionToken,
 		})
 		return
 	}
@@ -234,8 +438,13 @@ func (h *OAuthHandler) Status(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID == "" {
-		userID = "default_user"
+	if userID == "" || userID == "default_user" || userID == "anon" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"connected": false,
+		})
+		return
 	}
 
 	tok, err := h.oauthService.GetUserToken(r.Context(), userID, auth.ProviderGoogleDrive)
@@ -265,8 +474,9 @@ func (h *OAuthHandler) Disconnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	if userID == "" {
-		userID = "default_user"
+	if userID == "" || userID == "default_user" || userID == "anon" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
 	}
 
 	_ = h.oauthService.DeleteUserToken(r.Context(), userID, auth.ProviderGoogleDrive)
@@ -297,8 +507,9 @@ func (h *OAuthHandler) CreateDriveNode(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	userID := auth.GetEffectiveUserID(r)
-	if userID == "" {
-		userID = "default_user"
+	if userID == "" || userID == "default_user" || userID == "anon" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
 	}
 
 	var req CreateDriveNodeRequest
@@ -423,8 +634,9 @@ func (h *OAuthHandler) ListDriveFiles(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	userID := auth.GetEffectiveUserID(r)
-	if userID == "" {
-		userID = "default_user"
+	if userID == "" || userID == "default_user" || userID == "anon" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
 	}
 
 	client, err := h.oauthService.GetAuthenticatedClient(ctx, userID, auth.ProviderGoogleDrive)
@@ -539,8 +751,9 @@ func (h *OAuthHandler) ImportDriveFile(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	userID := auth.GetEffectiveUserID(r)
-	if userID == "" {
-		userID = "default_user"
+	if userID == "" || userID == "default_user" || userID == "anon" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
 	}
 
 	var req ImportDriveFileRequest
