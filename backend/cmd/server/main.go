@@ -67,7 +67,10 @@ func main() {
 	}
 	slog.SetDefault(slog.New(logHandler))
 
-	port := os.Getenv("PORT")
+	port := os.Getenv("BACKEND_PORT")
+	if port == "" {
+		port = os.Getenv("PORT")
+	}
 	if port == "" {
 		port = "8080"
 	}
