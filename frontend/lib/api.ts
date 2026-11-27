@@ -96,6 +96,8 @@ export interface SessionSummary {
   status: "INITIALIZED" | "UPLOADING" | "COMPLETED" | "FAILED" | "CANCELLED" | string;
   progress_percent: number;
   next_expected: number;
+  expected_hash?: string;
+  final_hash?: string;
   created_at: string;
   updated_at: string;
 }
@@ -589,7 +591,8 @@ export async function initResumableUpload(
   filename: string,
   size: number,
   mimeType: string = "application/octet-stream",
-  chunkSize: number = 2 * 1024 * 1024
+  chunkSize: number = 2 * 1024 * 1024,
+  expectedHash?: string
 ): Promise<SessionSummary> {
   const res = await fetch(`${API_BASE_URL}/uploads`, {
     method: "POST",
@@ -600,6 +603,7 @@ export async function initResumableUpload(
       size,
       mime_type: mimeType,
       chunk_size: chunkSize,
+      expected_hash: expectedHash || "",
     }),
   });
   if (!res.ok) {
@@ -623,7 +627,8 @@ export async function fetchUploadSession(uploadId: string): Promise<SessionSumma
 export async function uploadChunk(
   uploadId: string,
   chunkIndex: number,
-  chunkBlob: Blob
+  chunkBlob: Blob,
+  signal?: AbortSignal
 ): Promise<any> {
   const headers = getAuthHeaders({
     "Content-Type": "application/octet-stream",
@@ -637,11 +642,98 @@ export async function uploadChunk(
       headers,
       credentials: "include",
       body: chunkBlob,
+      signal,
     }
   );
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Failed to upload chunk ${chunkIndex} (${res.status}): ${errText}`);
+  }
+  return res.json();
+}
+
+export function isRetryableUploadError(err: any): boolean {
+  if (!err) return false;
+  const msg = (err.message || "").toLowerCase();
+  // Network failures, connection drops, fetch failures
+  if (
+    msg.includes("failed to fetch") ||
+    msg.includes("network error") ||
+    msg.includes("networkrequestfailed") ||
+    msg.includes("load failed") ||
+    msg.includes("the operation was aborted") ||
+    msg.includes("econnreset") ||
+    msg.includes("etimedout") ||
+    msg.includes("offline")
+  ) {
+    return true;
+  }
+  // HTTP status 429 (rate limits) or 5xx (server errors)
+  if (msg.includes("(429)") || msg.includes("status 429") || msg.includes("rate limit")) {
+    return true;
+  }
+  if (
+    msg.includes("(500)") ||
+    msg.includes("(502)") ||
+    msg.includes("(503)") ||
+    msg.includes("(504)") ||
+    msg.includes("status 500") ||
+    msg.includes("status 502") ||
+    msg.includes("status 503") ||
+    msg.includes("status 504")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export async function uploadChunkWithRetry(
+  uploadId: string,
+  chunkIndex: number,
+  chunkBlob: Blob,
+  maxAttempts: number = 3,
+  signal?: AbortSignal,
+  onAttempt?: (attempt: number, error?: Error) => void
+): Promise<any> {
+  let lastError: any = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal?.aborted) {
+      throw new Error("Upload aborted");
+    }
+    try {
+      return await uploadChunk(uploadId, chunkIndex, chunkBlob, signal);
+    } catch (err: any) {
+      lastError = err;
+      if (signal?.aborted) {
+        throw err;
+      }
+      if (attempt < maxAttempts && isRetryableUploadError(err)) {
+        if (onAttempt) onAttempt(attempt, err);
+        // Exponential backoff: 500ms, 1000ms, 2000ms + random jitter
+        const baseMs = 500 * Math.pow(2, attempt - 1);
+        const jitter = Math.floor(Math.random() * 150);
+        await new Promise((resolve) => setTimeout(resolve, baseMs + jitter));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
+export async function completeUploadSession(
+  uploadId: string,
+  expectedHash?: string
+): Promise<{ status: string; file_id: string; checksum?: string; summary?: SessionSummary }> {
+  const res = await fetch(`${API_BASE_URL}/uploads/${encodeURIComponent(uploadId)}/complete`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    credentials: "include",
+    body: JSON.stringify({ expected_hash: expectedHash || "" }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Failed to complete upload session (${res.status}): ${errText}`);
   }
   return res.json();
 }

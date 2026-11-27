@@ -187,6 +187,7 @@ func NewRouter(configs ...RouterConfig) http.Handler {
 			mux.HandleFunc("GET /api/uploads/{id}", wrapAuth(uh.GetSession))
 			mux.HandleFunc("PUT /api/uploads/{id}/chunks/{index}", wrapAuth(uh.UploadChunk))
 			mux.HandleFunc("POST /api/uploads/{id}/chunks/{index}", wrapAuth(uh.UploadChunk))
+			mux.HandleFunc("POST /api/uploads/{id}/complete", wrapAuth(uh.CompleteSession))
 			mux.HandleFunc("DELETE /api/uploads/{id}", wrapAuth(uh.CancelSession))
 			mux.HandleFunc("POST /api/uploads/{id}/cancel", wrapAuth(uh.CancelSession))
 		}

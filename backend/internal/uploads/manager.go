@@ -75,6 +75,7 @@ func (m *UploadManager) CreateSession(
 	mimeType string,
 	totalSize int64,
 	chunkSize int64,
+	expectedHash ...string,
 ) (*UploadSession, error) {
 	if totalSize <= 0 {
 		return nil, errors.New("total size must be greater than zero")
@@ -131,6 +132,11 @@ func (m *UploadManager) CreateSession(
 		return nil, fmt.Errorf("failed to create file record in database: %w", err)
 	}
 
+	var expHash string
+	if len(expectedHash) > 0 {
+		expHash = expectedHash[0]
+	}
+
 	session := &UploadSession{
 		UploadID:        uploadID,
 		FileID:          fileID,
@@ -143,6 +149,7 @@ func (m *UploadManager) CreateSession(
 		CompletedChunks: make(map[int]string),
 		FailedChunks:    make(map[int]string),
 		Status:          UploadStatusInitialized,
+		ExpectedHash:    expHash,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
@@ -151,19 +158,79 @@ func (m *UploadManager) CreateSession(
 	m.sessions[uploadID] = session
 	m.mu.Unlock()
 
+	// Persist upload session to repository
+	if m.repo != nil && m.repo.UploadSessions() != nil {
+		_ = m.repo.UploadSessions().CreateSession(ctx, &database.UploadSessionRecord{
+			ID:           uploadID,
+			FileID:       fileID,
+			UserID:       userID,
+			Filename:     filename,
+			MimeType:     mimeType,
+			TotalSize:    totalSize,
+			ChunkSize:    chunkSize,
+			TotalChunks:  totalChunks,
+			Status:       string(UploadStatusInitialized),
+			ExpectedHash: expHash,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		})
+	}
+
 	return session, nil
 }
 
 // GetSession retrieves an active or historic upload session by ID.
 func (m *UploadManager) GetSession(uploadID string) (*UploadSession, error) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	session, exists := m.sessions[uploadID]
-	if !exists {
-		return nil, fmt.Errorf("%w: %s", ErrSessionNotFound, uploadID)
+	m.mu.RUnlock()
+
+	if exists {
+		return session, nil
 	}
-	return session, nil
+
+	// If not in memory, try recovering from persistent database
+	if m.repo != nil && m.repo.UploadSessions() != nil {
+		ctx := context.Background()
+		rec, err := m.repo.UploadSessions().GetSession(ctx, uploadID)
+		if err == nil && rec != nil {
+			recovered := &UploadSession{
+				UploadID:        rec.ID,
+				FileID:          rec.FileID,
+				UserID:          rec.UserID,
+				Filename:        rec.Filename,
+				MimeType:        rec.MimeType,
+				TotalSize:       rec.TotalSize,
+				ChunkSize:       rec.ChunkSize,
+				TotalChunks:     rec.TotalChunks,
+				CompletedChunks: make(map[int]string),
+				FailedChunks:    make(map[int]string),
+				Status:          UploadStatus(rec.Status),
+				ExpectedHash:    rec.ExpectedHash,
+				CreatedAt:       rec.CreatedAt,
+				UpdatedAt:       rec.UpdatedAt,
+			}
+
+			// Populate completed chunks from database
+			chunksList, err := m.repo.Chunks().ListChunksByFile(ctx, rec.FileID)
+			if err == nil {
+				for _, chk := range chunksList {
+					recovered.CompletedChunks[chk.ChunkIndex] = chk.ID
+				}
+				if len(recovered.CompletedChunks) == recovered.TotalChunks && recovered.TotalChunks > 0 {
+					recovered.Status = UploadStatusCompleted
+				}
+			}
+
+			m.mu.Lock()
+			m.sessions[uploadID] = recovered
+			m.mu.Unlock()
+
+			return recovered, nil
+		}
+	}
+
+	return nil, fmt.Errorf("%w: %s", ErrSessionNotFound, uploadID)
 }
 
 // ExpectedChunkSize calculates the precise byte size for a given chunk index.
@@ -289,9 +356,13 @@ func (m *UploadManager) StoreChunk(
 	// 5. Update session tracking
 	isComplete := session.RecordChunkSuccess(chunkIndex, chunkID)
 
+	if m.repo != nil && m.repo.UploadSessions() != nil {
+		_ = m.repo.UploadSessions().UpdateSessionStatus(ctx, session.UploadID, string(UploadStatusUploading))
+	}
+
 	if isComplete {
-		// All chunks are present! Mark file as completed in repository
-		_ = m.repo.Files().UpdateFileStatus(ctx, session.FileID, string(chunks.FileStatusCompleted))
+		// All chunks are present! Verify final integrity hash and mark READY / COMPLETED
+		_, _ = m.VerifyAndComplete(ctx, uploadID, session.ExpectedHash)
 	}
 
 	return &chunks.ChunkMetadata{
@@ -307,6 +378,78 @@ func (m *UploadManager) StoreChunk(
 	}, nil
 }
 
+// VerifyAndComplete checks that all chunks are present in the repository, verifies the final hash,
+// and marks the file and session as COMPLETED (READY).
+func (m *UploadManager) VerifyAndComplete(ctx context.Context, uploadID string, expectedHash ...string) (string, error) {
+	session, err := m.GetSession(uploadID)
+	if err != nil {
+		return "", err
+	}
+
+	session.mu.Lock()
+	defer session.mu.Unlock()
+
+	// 1. Fetch and verify all stored chunks from repository
+	chunkRecords, err := m.repo.Chunks().ListChunksByFile(ctx, session.FileID)
+	if err != nil {
+		return "", fmt.Errorf("failed fetching chunk records for verification: %w", err)
+	}
+
+	chunksMap := make(map[int]*database.ChunkRecord, len(chunkRecords))
+	for _, c := range chunkRecords {
+		chunksMap[c.ChunkIndex] = c
+	}
+
+	if len(chunksMap) < session.TotalChunks {
+		return "", fmt.Errorf("upload incomplete: %d of %d chunks present", len(chunksMap), session.TotalChunks)
+	}
+
+	for i := 0; i < session.TotalChunks; i++ {
+		chk, ok := chunksMap[i]
+		if !ok || chk.Checksum == "" {
+			return "", fmt.Errorf("chunk %d is missing or unverified", i)
+		}
+	}
+
+	// 2. Compute composite hash over ordered chunk checksums
+	hasher := sha256.New()
+	for i := 0; i < session.TotalChunks; i++ {
+		chk := chunksMap[i]
+		hasher.Write([]byte(chk.Checksum))
+	}
+	finalHash := hex.EncodeToString(hasher.Sum(nil))
+
+	// 3. Verify against targetHash if provided
+	targetHash := session.ExpectedHash
+	if len(expectedHash) > 0 && expectedHash[0] != "" {
+		targetHash = expectedHash[0]
+	}
+
+	if targetHash != "" && targetHash != finalHash {
+		// Allow single-chunk file direct checksum match
+		if session.TotalChunks == 1 && chunksMap[0].Checksum == targetHash {
+			finalHash = targetHash
+		} else {
+			return "", fmt.Errorf("file integrity verification failed: expected %s, got %s", targetHash, finalHash)
+		}
+	}
+
+	// 4. Mark file COMPLETED and store verified checksum
+	_ = m.repo.Files().UpdateFileStatus(ctx, session.FileID, string(chunks.FileStatusCompleted))
+	_ = m.repo.Files().UpdateFileChecksum(ctx, session.FileID, finalHash)
+
+	// 5. Update session status
+	session.Status = UploadStatusCompleted
+	session.FinalHash = finalHash
+	session.UpdatedAt = time.Now().UTC()
+
+	if m.repo != nil && m.repo.UploadSessions() != nil {
+		_ = m.repo.UploadSessions().UpdateSessionStatus(ctx, session.UploadID, string(UploadStatusCompleted))
+	}
+
+	return finalHash, nil
+}
+
 // CancelSession terminates an upload, cleans up any already-stored chunks, and restores node capacities.
 func (m *UploadManager) CancelSession(ctx context.Context, uploadID string) error {
 	session, err := m.GetSession(uploadID)
@@ -315,6 +458,9 @@ func (m *UploadManager) CancelSession(ctx context.Context, uploadID string) erro
 	}
 
 	session.SetStatus(UploadStatusCancelled)
+	if m.repo != nil && m.repo.UploadSessions() != nil {
+		_ = m.repo.UploadSessions().UpdateSessionStatus(ctx, uploadID, string(UploadStatusCancelled))
+	}
 
 	// Fetch all stored chunks for this file
 	chunkRecords, err := m.repo.Chunks().ListChunksByFile(ctx, session.FileID)

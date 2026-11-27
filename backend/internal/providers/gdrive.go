@@ -197,16 +197,23 @@ func (p *GoogleDriveProvider) StoreChunk(ctx context.Context, chunkID string, r 
 	var objectID string
 	var bytesUploaded int64
 
-	// If reader is a Seekable or body with exact length
+	// Buffer chunk data in memory (2 MB) so it can be re-streamed if retry is triggered
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return "", 0, fmt.Errorf("failed reading chunk buffer for drive upload: %w", err)
+	}
+	actualSize := int64(len(data))
+	if size <= 0 {
+		size = actualSize
+	}
+
 	err = p.executeWithRetry(ctx, "upload-chunk-stream", func() (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadLocation, r)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadLocation, bytes.NewReader(data))
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/octet-stream")
-		if size > 0 {
-			req.Header.Set("Content-Length", strconv.FormatInt(size, 10))
-		}
+		req.Header.Set("Content-Length", strconv.FormatInt(actualSize, 10))
 		return p.client.Do(req)
 	}, func(resp *http.Response) error {
 		defer resp.Body.Close()

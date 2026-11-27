@@ -187,3 +187,63 @@ func TestUploadsAPI_CancelSession(t *testing.T) {
 		t.Errorf("expected 409 Conflict on uploading to cancelled session, got %d", afterRec.Code)
 	}
 }
+
+func TestUploadsAPI_CompleteAndVerifyHash(t *testing.T) {
+	chunkSize := int64(10 * 1024)
+	router, _, dirs := setupUploadsAPITestEnvironment(t, chunkSize)
+	defer cleanupAPITestDirs(dirs)
+
+	totalChunks := 2
+	totalSize := chunkSize * int64(totalChunks)
+
+	// Init
+	initPayload, _ := json.Marshal(InitSessionRequest{
+		Filename:  "complete_test.bin",
+		Size:      totalSize,
+		MimeType:  "application/octet-stream",
+		ChunkSize: chunkSize,
+	})
+
+	initReq := httptest.NewRequest(http.MethodPost, "/api/uploads", bytes.NewReader(initPayload))
+	initReq.Header.Set("X-User-ID", "test_user")
+	initRec := httptest.NewRecorder()
+	router.ServeHTTP(initRec, initReq)
+
+	if initRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created on init, got %d", initRec.Code)
+	}
+
+	var summary uploads.SessionSummary
+	_ = json.NewDecoder(initRec.Body).Decode(&summary)
+
+	// Upload chunks
+	for i := 0; i < totalChunks; i++ {
+		payload := bytes.Repeat([]byte{byte(i + 1)}, int(chunkSize))
+		chunkReq := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/uploads/%s/chunks/%d", summary.UploadID, i), bytes.NewReader(payload))
+		chunkReq.Header.Set("X-User-ID", "test_user")
+		chunkRec := httptest.NewRecorder()
+		router.ServeHTTP(chunkRec, chunkReq)
+		if chunkRec.Code != http.StatusOK {
+			t.Fatalf("failed uploading chunk %d: %d", i, chunkRec.Code)
+		}
+	}
+
+	// Call complete endpoint with correct completion
+	completeReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/uploads/%s/complete", summary.UploadID), nil)
+	completeReq.Header.Set("X-User-ID", "test_user")
+	completeRec := httptest.NewRecorder()
+	router.ServeHTTP(completeRec, completeReq)
+
+	if completeRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on complete, got %d: %s", completeRec.Code, completeRec.Body.String())
+	}
+
+	var completeResp map[string]interface{}
+	_ = json.NewDecoder(completeRec.Body).Decode(&completeResp)
+	if completeResp["status"] != "COMPLETED" {
+		t.Errorf("expected status COMPLETED, got %v", completeResp["status"])
+	}
+	if completeResp["checksum"] == nil || completeResp["checksum"] == "" {
+		t.Errorf("expected non-empty verified checksum in response")
+	}
+}

@@ -1,6 +1,7 @@
 package uploads
 
 import (
+	"sort"
 	"sync"
 	"time"
 )
@@ -29,6 +30,8 @@ type UploadSession struct {
 	CompletedChunks map[int]string         `json:"completed_chunks"` // chunk_index -> chunk_id
 	FailedChunks    map[int]string         `json:"failed_chunks"`    // chunk_index -> error message
 	Status          UploadStatus           `json:"status"`
+	ExpectedHash    string                 `json:"expected_hash,omitempty"`
+	FinalHash       string                 `json:"final_hash,omitempty"`
 	CreatedAt       time.Time              `json:"created_at"`
 	UpdatedAt       time.Time              `json:"updated_at"`
 	mu              sync.RWMutex           `json:"-"`
@@ -49,6 +52,8 @@ type SessionSummary struct {
 	Status           UploadStatus    `json:"status"`
 	ProgressPercent  float64         `json:"progress_percent"`
 	NextExpected     int             `json:"next_expected"`
+	ExpectedHash     string          `json:"expected_hash,omitempty"`
+	FinalHash        string          `json:"final_hash,omitempty"`
 	CreatedAt        time.Time       `json:"created_at"`
 	UpdatedAt        time.Time       `json:"updated_at"`
 }
@@ -62,6 +67,7 @@ func (s *UploadSession) Summary() SessionSummary {
 	for idx := range s.CompletedChunks {
 		completedIndices = append(completedIndices, idx)
 	}
+	sort.Ints(completedIndices)
 
 	failedCopy := make(map[int]string, len(s.FailedChunks))
 	for k, v := range s.FailedChunks {
@@ -97,6 +103,8 @@ func (s *UploadSession) Summary() SessionSummary {
 		Status:           s.Status,
 		ProgressPercent:  progress,
 		NextExpected:     nextExpected,
+		ExpectedHash:     s.ExpectedHash,
+		FinalHash:        s.FinalHash,
 		CreatedAt:        s.CreatedAt,
 		UpdatedAt:        s.UpdatedAt,
 	}

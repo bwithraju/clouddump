@@ -39,8 +39,25 @@ type FileRecord struct {
 	ChunkSize   int64     `json:"chunk_size" db:"chunk_size"`
 	TotalChunks int       `json:"total_chunks" db:"total_chunks"`
 	Status      string    `json:"status" db:"status"`
+	Checksum    string    `json:"checksum,omitempty" db:"checksum"`
 	CreatedAt   time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at" db:"updated_at"`
+}
+
+// UploadSessionRecord represents a persistent upload session in PostgreSQL.
+type UploadSessionRecord struct {
+	ID           string    `json:"id" db:"id"`
+	FileID       string    `json:"file_id" db:"file_id"`
+	UserID       string    `json:"user_id" db:"user_id"`
+	Filename     string    `json:"filename" db:"filename"`
+	MimeType     string    `json:"mime_type" db:"mime_type"`
+	TotalSize    int64     `json:"total_size" db:"total_size"`
+	ChunkSize    int64     `json:"chunk_size" db:"chunk_size"`
+	TotalChunks  int       `json:"total_chunks" db:"total_chunks"`
+	Status       string    `json:"status" db:"status"`
+	ExpectedHash string    `json:"expected_hash" db:"expected_hash"`
+	CreatedAt    time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // ChunkReplicaRecord represents replica metadata for a chunk on a secondary node.

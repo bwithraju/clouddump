@@ -26,10 +26,16 @@ func NewUploadsHandler(mgr *uploads.UploadManager) *UploadsHandler {
 
 // InitSessionRequest payload for initializing a resumable upload session.
 type InitSessionRequest struct {
-	Filename  string `json:"filename"`
-	Size      int64  `json:"size"`
-	MimeType  string `json:"mime_type"`
-	ChunkSize int64  `json:"chunk_size"`
+	Filename     string `json:"filename"`
+	Size         int64  `json:"size"`
+	MimeType     string `json:"mime_type"`
+	ChunkSize    int64  `json:"chunk_size"`
+	ExpectedHash string `json:"expected_hash,omitempty"`
+}
+
+// CompleteSessionRequest payload for completing and verifying an upload session.
+type CompleteSessionRequest struct {
+	ExpectedHash string `json:"expected_hash"`
 }
 
 // InitSession handles POST /api/uploads - creates a new resumable upload session.
@@ -60,7 +66,7 @@ func (h *UploadsHandler) InitSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, err := h.uploadManager.CreateSession(r.Context(), userID, req.Filename, req.MimeType, req.Size, req.ChunkSize)
+	session, err := h.uploadManager.CreateSession(r.Context(), userID, req.Filename, req.MimeType, req.Size, req.ChunkSize, req.ExpectedHash)
 	if err != nil {
 		if errors.Is(err, chunks.ErrInsufficientPoolStorage) {
 			http.Error(w, err.Error(), http.StatusInsufficientStorage)
@@ -190,6 +196,62 @@ func (h *UploadsHandler) UploadChunk(w http.ResponseWriter, r *http.Request) {
 		"completed_count": summary.CompletedCount,
 		"total_chunks":    summary.TotalChunks,
 		"is_completed":    summary.Status == uploads.UploadStatusCompleted,
+	})
+}
+
+// CompleteSession handles POST /api/uploads/{id}/complete - verifies final integrity hash and marks file READY.
+func (h *UploadsHandler) CompleteSession(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	uploadID := r.PathValue("id")
+	if uploadID == "" {
+		http.Error(w, "upload id required", http.StatusBadRequest)
+		return
+	}
+
+	session, err := h.uploadManager.GetSession(uploadID)
+	if err != nil {
+		if errors.Is(err, uploads.ErrSessionNotFound) {
+			http.Error(w, "upload session not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	userID := auth.GetEffectiveUserID(r)
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+	if session.UserID != "" && session.UserID != userID {
+		http.Error(w, "forbidden: access denied", http.StatusForbidden)
+		return
+	}
+
+	var req CompleteSessionRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+
+	finalHash, err := h.uploadManager.VerifyAndComplete(r.Context(), uploadID, req.ExpectedHash)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("verification failed: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	session, _ = h.uploadManager.GetSession(uploadID)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":    "COMPLETED",
+		"file_id":   session.FileID,
+		"upload_id": session.UploadID,
+		"checksum":  finalHash,
+		"summary":   session.Summary(),
 	})
 }
 

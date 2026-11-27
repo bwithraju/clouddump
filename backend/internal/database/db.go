@@ -144,6 +144,24 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_user_id ON oauth_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS upload_sessions (
+    id VARCHAR(128) PRIMARY KEY,
+    file_id VARCHAR(64) NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    user_id VARCHAR(64) NOT NULL,
+    filename VARCHAR(255) NOT NULL,
+    mime_type VARCHAR(128) NOT NULL,
+    total_size BIGINT NOT NULL,
+    chunk_size BIGINT NOT NULL,
+    total_chunks INT NOT NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'INITIALIZED',
+    expected_hash VARCHAR(64) DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_upload_sessions_user_id ON upload_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_upload_sessions_status ON upload_sessions(status);
 `
 
 // Migrate runs the initial database schema DDL inside a transaction.
@@ -162,6 +180,8 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 
 	// Schema Evolutions: Ensure account_email exists on storage_nodes
 	_, _ = tx.ExecContext(ctx, "ALTER TABLE storage_nodes ADD COLUMN IF NOT EXISTS account_email VARCHAR(255) DEFAULT '';")
+	// Schema Evolutions: Ensure checksum column exists on files table
+	_, _ = tx.ExecContext(ctx, "ALTER TABLE files ADD COLUMN IF NOT EXISTS checksum VARCHAR(64) DEFAULT '';")
 
 	return tx.Commit()
 }

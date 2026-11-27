@@ -23,7 +23,17 @@ type Repository interface {
 	Files() FileRepository
 	Chunks() ChunkRepository
 	OAuthTokens() OAuthTokenRepository
+	UploadSessions() UploadSessionRepository
 	Ping(ctx context.Context) error
+}
+
+// UploadSessionRepository interface.
+type UploadSessionRepository interface {
+	CreateSession(ctx context.Context, session *UploadSessionRecord) error
+	GetSession(ctx context.Context, id string) (*UploadSessionRecord, error)
+	ListSessionsByUser(ctx context.Context, userID string) ([]*UploadSessionRecord, error)
+	UpdateSessionStatus(ctx context.Context, id string, status string) error
+	DeleteSession(ctx context.Context, id string) error
 }
 
 // OAuthTokenRepository interface.
@@ -57,6 +67,7 @@ type FileRepository interface {
 	GetFile(ctx context.Context, id string) (*FileRecord, error)
 	ListFilesByUser(ctx context.Context, userID string) ([]*FileRecord, error)
 	UpdateFileStatus(ctx context.Context, id string, status string) error
+	UpdateFileChecksum(ctx context.Context, id string, checksum string) error
 	DeleteFile(ctx context.Context, id string) error
 }
 
@@ -99,6 +110,10 @@ func (r *PostgresRepository) Chunks() ChunkRepository {
 
 func (r *PostgresRepository) OAuthTokens() OAuthTokenRepository {
 	return &postgresOAuthRepo{db: r.db}
+}
+
+func (r *PostgresRepository) UploadSessions() UploadSessionRepository {
+	return &postgresUploadSessionRepo{db: r.db}
 }
 
 func (r *PostgresRepository) Ping(ctx context.Context) error {
@@ -340,6 +355,12 @@ func (r *postgresFileRepo) ListFilesByUser(ctx context.Context, userID string) (
 func (r *postgresFileRepo) UpdateFileStatus(ctx context.Context, id string, status string) error {
 	query := `UPDATE files SET status = $1, updated_at = $2 WHERE id = $3`
 	_, err := r.db.ExecContext(ctx, query, status, time.Now().UTC(), id)
+	return err
+}
+
+func (r *postgresFileRepo) UpdateFileChecksum(ctx context.Context, id string, checksum string) error {
+	query := `UPDATE files SET checksum = $1, updated_at = $2 WHERE id = $3`
+	_, err := r.db.ExecContext(ctx, query, checksum, time.Now().UTC(), id)
 	return err
 }
 
@@ -615,26 +636,106 @@ func (r *postgresOAuthRepo) DeleteToken(ctx context.Context, userID, provider st
 	return err
 }
 
+type postgresUploadSessionRepo struct{ db *sql.DB }
+
+func (r *postgresUploadSessionRepo) CreateSession(ctx context.Context, s *UploadSessionRecord) error {
+	query := `
+		INSERT INTO upload_sessions (id, file_id, user_id, filename, mime_type, total_size, chunk_size, total_chunks, status, expected_hash, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		ON CONFLICT (id) DO UPDATE SET
+			status = EXCLUDED.status,
+			expected_hash = EXCLUDED.expected_hash,
+			updated_at = EXCLUDED.updated_at
+	`
+	now := time.Now().UTC()
+	if s.CreatedAt.IsZero() {
+		s.CreatedAt = now
+	}
+	s.UpdatedAt = now
+	_, err := r.db.ExecContext(ctx, query,
+		s.ID, s.FileID, s.UserID, s.Filename, s.MimeType,
+		s.TotalSize, s.ChunkSize, s.TotalChunks, s.Status, s.ExpectedHash,
+		s.CreatedAt, s.UpdatedAt,
+	)
+	return err
+}
+
+func (r *postgresUploadSessionRepo) GetSession(ctx context.Context, id string) (*UploadSessionRecord, error) {
+	query := `
+		SELECT id, file_id, user_id, filename, mime_type, total_size, chunk_size, total_chunks, status, expected_hash, created_at, updated_at
+		FROM upload_sessions WHERE id = $1
+	`
+	row := r.db.QueryRowContext(ctx, query, id)
+	var s UploadSessionRecord
+	if err := row.Scan(&s.ID, &s.FileID, &s.UserID, &s.Filename, &s.MimeType, &s.TotalSize, &s.ChunkSize, &s.TotalChunks, &s.Status, &s.ExpectedHash, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *postgresUploadSessionRepo) ListSessionsByUser(ctx context.Context, userID string) ([]*UploadSessionRecord, error) {
+	var rows *sql.Rows
+	var err error
+	if userID == "" {
+		query := `SELECT id, file_id, user_id, filename, mime_type, total_size, chunk_size, total_chunks, status, expected_hash, created_at, updated_at FROM upload_sessions ORDER BY created_at DESC`
+		rows, err = r.db.QueryContext(ctx, query)
+	} else {
+		query := `SELECT id, file_id, user_id, filename, mime_type, total_size, chunk_size, total_chunks, status, expected_hash, created_at, updated_at FROM upload_sessions WHERE user_id = $1 ORDER BY created_at DESC`
+		rows, err = r.db.QueryContext(ctx, query, userID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var sessions []*UploadSessionRecord
+	for rows.Next() {
+		var s UploadSessionRecord
+		if err := rows.Scan(&s.ID, &s.FileID, &s.UserID, &s.Filename, &s.MimeType, &s.TotalSize, &s.ChunkSize, &s.TotalChunks, &s.Status, &s.ExpectedHash, &s.CreatedAt, &s.UpdatedAt); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, &s)
+	}
+	return sessions, rows.Err()
+}
+
+func (r *postgresUploadSessionRepo) UpdateSessionStatus(ctx context.Context, id string, status string) error {
+	query := `UPDATE upload_sessions SET status = $1, updated_at = $2 WHERE id = $3`
+	_, err := r.db.ExecContext(ctx, query, status, time.Now().UTC(), id)
+	return err
+}
+
+func (r *postgresUploadSessionRepo) DeleteSession(ctx context.Context, id string) error {
+	query := `DELETE FROM upload_sessions WHERE id = $1`
+	_, err := r.db.ExecContext(ctx, query, id)
+	return err
+}
+
 // --- Memory Repository for Isolation Testing & Fallback ---
 
 // MemoryRepository provides a thread-safe in-memory implementation of Repository.
 type MemoryRepository struct {
-	users       map[string]*User
-	nodes       map[string]*StorageNodeRecord
-	files       map[string]*FileRecord
-	chunks      map[string]*ChunkRecord
-	oauthTokens map[string]*OAuthTokenRecord
-	mu          sync.RWMutex
+	users          map[string]*User
+	nodes          map[string]*StorageNodeRecord
+	files          map[string]*FileRecord
+	chunks         map[string]*ChunkRecord
+	oauthTokens    map[string]*OAuthTokenRecord
+	uploadSessions map[string]*UploadSessionRecord
+	mu             sync.RWMutex
 }
 
 // NewMemoryRepository constructs a new MemoryRepository.
 func NewMemoryRepository() *MemoryRepository {
 	return &MemoryRepository{
-		users:       make(map[string]*User),
-		nodes:       make(map[string]*StorageNodeRecord),
-		files:       make(map[string]*FileRecord),
-		chunks:      make(map[string]*ChunkRecord),
-		oauthTokens: make(map[string]*OAuthTokenRecord),
+		users:          make(map[string]*User),
+		nodes:          make(map[string]*StorageNodeRecord),
+		files:          make(map[string]*FileRecord),
+		chunks:         make(map[string]*ChunkRecord),
+		oauthTokens:    make(map[string]*OAuthTokenRecord),
+		uploadSessions: make(map[string]*UploadSessionRecord),
 	}
 }
 
@@ -656,6 +757,10 @@ func (m *MemoryRepository) Chunks() ChunkRepository {
 
 func (m *MemoryRepository) OAuthTokens() OAuthTokenRepository {
 	return &memOAuthRepo{repo: m}
+}
+
+func (m *MemoryRepository) UploadSessions() UploadSessionRepository {
+	return &memUploadSessionRepo{repo: m}
 }
 
 func (m *MemoryRepository) Ping(ctx context.Context) error {
@@ -840,6 +945,18 @@ func (r *memFileRepo) UpdateFileStatus(ctx context.Context, id string, status st
 	return nil
 }
 
+func (r *memFileRepo) UpdateFileChecksum(ctx context.Context, id string, checksum string) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	f, ok := r.repo.files[id]
+	if !ok {
+		return ErrNotFound
+	}
+	f.Checksum = checksum
+	f.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
 func (r *memFileRepo) DeleteFile(ctx context.Context, id string) error {
 	r.repo.mu.Lock()
 	defer r.repo.mu.Unlock()
@@ -986,5 +1103,63 @@ func (r *memOAuthRepo) DeleteToken(ctx context.Context, userID, provider string)
 
 	key := userID + ":" + provider
 	delete(r.repo.oauthTokens, key)
+	return nil
+}
+
+type memUploadSessionRepo struct{ repo *MemoryRepository }
+
+func (r *memUploadSessionRepo) CreateSession(ctx context.Context, s *UploadSessionRecord) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	now := time.Now().UTC()
+	if s.CreatedAt.IsZero() {
+		s.CreatedAt = now
+	}
+	s.UpdatedAt = now
+	copy := *s
+	r.repo.uploadSessions[s.ID] = &copy
+	return nil
+}
+
+func (r *memUploadSessionRepo) GetSession(ctx context.Context, id string) (*UploadSessionRecord, error) {
+	r.repo.mu.RLock()
+	defer r.repo.mu.RUnlock()
+	s, exists := r.repo.uploadSessions[id]
+	if !exists {
+		return nil, ErrNotFound
+	}
+	copy := *s
+	return &copy, nil
+}
+
+func (r *memUploadSessionRepo) ListSessionsByUser(ctx context.Context, userID string) ([]*UploadSessionRecord, error) {
+	r.repo.mu.RLock()
+	defer r.repo.mu.RUnlock()
+	var res []*UploadSessionRecord
+	for _, s := range r.repo.uploadSessions {
+		if userID == "" || s.UserID == userID {
+			copy := *s
+			res = append(res, &copy)
+		}
+	}
+	return res, nil
+}
+
+func (r *memUploadSessionRepo) UpdateSessionStatus(ctx context.Context, id string, status string) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	s, exists := r.repo.uploadSessions[id]
+	if !exists {
+		return ErrNotFound
+	}
+	s.Status = status
+	s.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
+func (r *memUploadSessionRepo) DeleteSession(ctx context.Context, id string) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	delete(r.repo.uploadSessions, id)
 	return nil
 }

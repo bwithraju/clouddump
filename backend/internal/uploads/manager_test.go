@@ -295,3 +295,114 @@ func TestUploadManager_CancelledUploadRollback(t *testing.T) {
 		t.Errorf("expected ErrSessionCancelled, got %v", err)
 	}
 }
+
+// Test: Persistent session recovery from database after memory flush (e.g. server restart)
+func TestUploadManager_PersistentSessionRecovery(t *testing.T) {
+	chunkSize := int64(10 * 1024)
+	upMgr, _, _, dirs := setupTestUploadManager(t, chunkSize)
+	defer cleanupDirs(dirs)
+
+	ctx := context.Background()
+	totalChunks := 3
+	fileSize := chunkSize * int64(totalChunks)
+
+	session, err := upMgr.CreateSession(ctx, "user1", "recovery_test.dat", "application/octet-stream", fileSize, chunkSize)
+	if err != nil {
+		t.Fatalf("failed to create session: %v", err)
+	}
+
+	// Upload first 2 chunks
+	for i := 0; i < 2; i++ {
+		payload := bytes.Repeat([]byte{byte(i + 10)}, int(chunkSize))
+		_, err := upMgr.StoreChunk(ctx, session.UploadID, i, bytes.NewReader(payload), chunkSize)
+		if err != nil {
+			t.Fatalf("failed storing chunk %d: %v", i, err)
+		}
+	}
+
+	// Simulate server restart: clear in-memory sessions
+	upMgr.mu.Lock()
+	delete(upMgr.sessions, session.UploadID)
+	upMgr.mu.Unlock()
+
+	// Retrieve session: should be reconstructed from database
+	recovered, err := upMgr.GetSession(session.UploadID)
+	if err != nil {
+		t.Fatalf("failed recovering session from database: %v", err)
+	}
+
+	summary := recovered.Summary()
+	if summary.CompletedCount != 2 {
+		t.Errorf("expected 2 completed chunks after recovery, got %d", summary.CompletedCount)
+	}
+	if summary.NextExpected != 2 {
+		t.Errorf("expected next expected chunk to be 2, got %d", summary.NextExpected)
+	}
+
+	// Continue uploading chunk 2 to completed state
+	payload2 := bytes.Repeat([]byte{byte(12)}, int(chunkSize))
+	_, err = upMgr.StoreChunk(ctx, session.UploadID, 2, bytes.NewReader(payload2), chunkSize)
+	if err != nil {
+		t.Fatalf("failed uploading remaining chunk after recovery: %v", err)
+	}
+
+	finalSummary := recovered.Summary()
+	if finalSummary.Status != UploadStatusCompleted {
+		t.Errorf("expected COMPLETED status, got %v", finalSummary.Status)
+	}
+	if finalSummary.FinalHash == "" {
+		t.Errorf("expected verified FinalHash to be set on completion")
+	}
+}
+
+// Test: VerifyAndComplete verifies final hash integrity
+func TestUploadManager_FinalHashVerification(t *testing.T) {
+	chunkSize := int64(5 * 1024)
+	upMgr, _, repo, dirs := setupTestUploadManager(t, chunkSize)
+	defer cleanupDirs(dirs)
+
+	ctx := context.Background()
+	totalChunks := 2
+	fileSize := chunkSize * int64(totalChunks)
+
+	session, err := upMgr.CreateSession(ctx, "user1", "hash_test.dat", "application/octet-stream", fileSize, chunkSize)
+	if err != nil {
+		t.Fatalf("failed to create session: %v", err)
+	}
+
+	// Upload both chunks
+	for i := 0; i < totalChunks; i++ {
+		payload := bytes.Repeat([]byte{byte(i + 50)}, int(chunkSize))
+		_, err := upMgr.StoreChunk(ctx, session.UploadID, i, bytes.NewReader(payload), chunkSize)
+		if err != nil {
+			t.Fatalf("failed storing chunk %d: %v", i, err)
+		}
+	}
+
+	// Verify with wrong expected hash should fail
+	_, err = upMgr.VerifyAndComplete(ctx, session.UploadID, "wrong_hash_12345")
+	if err == nil {
+		t.Errorf("expected verification to fail with mismatched expected hash, got nil")
+	}
+
+	// Verify without mismatch should succeed and return composite hash
+	hash, err := upMgr.VerifyAndComplete(ctx, session.UploadID)
+	if err != nil {
+		t.Fatalf("VerifyAndComplete failed: %v", err)
+	}
+	if hash == "" {
+		t.Errorf("expected non-empty verified hash")
+	}
+
+	// Verify file record in database has status COMPLETED and verified checksum
+	fileRec, err := repo.Files().GetFile(ctx, session.FileID)
+	if err != nil {
+		t.Fatalf("failed fetching file record: %v", err)
+	}
+	if fileRec.Status != string(chunks.FileStatusCompleted) {
+		t.Errorf("expected file status COMPLETED, got %s", fileRec.Status)
+	}
+	if fileRec.Checksum != hash {
+		t.Errorf("expected file checksum %s, got %s", hash, fileRec.Checksum)
+	}
+}

@@ -18,14 +18,17 @@ import {
   Trash2,
   Download,
   Loader2,
-  AlertTriangle,
   CloudOff,
   Plus,
+  Clock,
+  Zap,
+  Check,
 } from "lucide-react";
 import {
   initResumableUpload,
   fetchUploadSession,
-  uploadChunk,
+  uploadChunkWithRetry,
+  completeUploadSession,
   cancelResumableUpload,
   SessionSummary,
   deleteFile,
@@ -35,13 +38,39 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { usePoolStats } from "@/hooks/use-nodes";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Button, getButtonClassName } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { AuthModal } from "@/components/auth-modal";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { formatBytes } from "@/lib/utils";
 
 const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB chunks
+const MAX_PARALLEL = 3; // max 3 parallel chunk uploads
+const STORAGE_KEY = "clouddump_active_upload";
+
+interface SavedUpload {
+  uploadId: string;
+  fileId: string;
+  filename: string;
+  size: number;
+  mimeType: string;
+  chunkSize: number;
+  totalChunks: number;
+  savedAt: number;
+}
+
+function formatETA(seconds: number): string {
+  if (!seconds || seconds <= 0 || !isFinite(seconds)) return "Calculating ETA...";
+  if (seconds < 60) return `${Math.ceil(seconds)}s remaining`;
+  if (seconds < 3600) {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.ceil(seconds % 60);
+    return `${mins}m ${secs}s remaining`;
+  }
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  return `${hrs}h ${mins}m remaining`;
+}
 
 export default function UploadPage() {
   const queryClient = useQueryClient();
@@ -59,16 +88,57 @@ export default function UploadPage() {
   // Resumable upload states
   const [isUploading, setIsUploading] = React.useState(false);
   const [isPaused, setIsPaused] = React.useState(false);
+  const [isVerifying, setIsVerifying] = React.useState(false);
   const [session, setSession] = React.useState<SessionSummary | null>(null);
-  const [currentChunkIndex, setCurrentChunkIndex] = React.useState<number | null>(null);
+  const [completedIndices, setCompletedIndices] = React.useState<number[]>([]);
+  const [activeWorkers, setActiveWorkers] = React.useState<number[]>([]);
+  const [retryingChunks, setRetryingChunks] = React.useState<Record<number, number>>({});
+  const [failedChunks, setFailedChunks] = React.useState<Record<number, string>>({});
+  const [uploadSpeed, setUploadSpeed] = React.useState<number>(0);
+  const [etaSeconds, setEtaSeconds] = React.useState<number>(0);
+
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [completedFileId, setCompletedFileId] = React.useState<string | null>(null);
+  const [verifiedChecksum, setVerifiedChecksum] = React.useState<string | null>(null);
   const [isDeleting, setIsDeleting] = React.useState(false);
   const [actionFeedback, setActionFeedback] = React.useState<{ type: "success" | "error"; message: string } | null>(null);
 
+  // Persistent session resumption from localStorage
+  const [pendingResumption, setPendingResumption] = React.useState<{
+    saved: SavedUpload;
+    session: SessionSummary;
+  } | null>(null);
+
   const pausedRef = React.useRef(false);
   const cancelledRef = React.useRef(false);
+  const abortControllerRef = React.useRef<AbortController | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const progressHistoryRef = React.useRef<{ time: number; loaded: number }[]>([]);
+
+  // 1. Check for pending upload in localStorage on mount
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const saved: SavedUpload = JSON.parse(raw);
+      if (saved && saved.uploadId) {
+        fetchUploadSession(saved.uploadId)
+          .then((srvSession) => {
+            if (srvSession.status === "COMPLETED") {
+              localStorage.removeItem(STORAGE_KEY);
+            } else if (srvSession.status === "UPLOADING" || srvSession.status === "INITIALIZED") {
+              setPendingResumption({ saved, session: srvSession });
+            }
+          })
+          .catch(() => {
+            localStorage.removeItem(STORAGE_KEY);
+          });
+      }
+    } catch {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  }, []);
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
@@ -99,66 +169,224 @@ export default function UploadPage() {
       setErrorMsg("Upload restricted: Please connect at least one Google Drive account in Storage Nodes before uploading files.");
       return;
     }
+
+    // Check if selecting the file matching an incomplete upload session
+    if (pendingResumption && file.name === pendingResumption.saved.filename && file.size === pendingResumption.saved.size) {
+      setSelectedFile(file);
+      setSession(pendingResumption.session);
+      setCompletedIndices(pendingResumption.session.completed_indices || []);
+      setErrorMsg(null);
+      setActionFeedback({
+        type: "success",
+        message: `File matched! Resuming upload for "${file.name}" from chunk ${pendingResumption.session.next_expected} (${pendingResumption.session.completed_count}/${pendingResumption.session.total_chunks} chunks already stored on server).`,
+      });
+      return;
+    }
+
     setSelectedFile(file);
     setErrorMsg(null);
     setActionFeedback(null);
     setSession(null);
     setCompletedFileId(null);
+    setVerifiedChecksum(null);
     setIsUploading(false);
     setIsPaused(false);
-    setCurrentChunkIndex(null);
+    setIsVerifying(false);
+    setFailedChunks({});
+    setActiveWorkers([]);
+    setCompletedIndices([]);
+    setUploadSpeed(0);
+    setEtaSeconds(0);
   };
 
-  // Start or resume upload loop
-  const startUploadLoop = async (currentSession: SessionSummary) => {
-    if (!selectedFile) return;
+  // Verify final hash and mark file READY / COMPLETED
+  const verifyAndCompleteUpload = async (uploadId: string, filename: string) => {
+    setIsUploading(false);
+    setIsVerifying(true);
+    try {
+      const res = await completeUploadSession(uploadId);
+      setCompletedFileId(res.file_id);
+      setVerifiedChecksum(res.checksum || null);
+      setIsVerifying(false);
+      localStorage.removeItem(STORAGE_KEY);
+      setPendingResumption(null);
 
+      queryClient.invalidateQueries({ queryKey: ["files"] });
+      queryClient.invalidateQueries({ queryKey: ["nodes-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["nodes"] });
+      queryClient.invalidateQueries({ queryKey: ["system/activity"] });
+    } catch (err: any) {
+      setIsVerifying(false);
+      setErrorMsg(`Final hash verification failed: ${err.message || err}`);
+    }
+  };
+
+  // Parallel Resumable Chunk Upload Loop (Max 3 parallel, per-chunk retry with exponential backoff)
+  const startParallelUploadLoop = async (file: File, currentSession: SessionSummary) => {
     setIsUploading(true);
     setIsPaused(false);
+    setIsVerifying(false);
+    setErrorMsg(null);
     pausedRef.current = false;
     cancelledRef.current = false;
-    setErrorMsg(null);
 
-    let latestSession = currentSession;
-    const totalChunks = latestSession.total_chunks;
-    const completedSet = new Set(latestSession.completed_indices || []);
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
 
+    const totalChunks = currentSession.total_chunks;
+    const completedSet = new Set<number>(currentSession.completed_indices || []);
+    setCompletedIndices(Array.from(completedSet));
+
+    // Save session metadata into localStorage for refresh/network drop resilience
     try {
-      for (let i = 0; i < totalChunks; i++) {
-        if (pausedRef.current || cancelledRef.current) {
-          break;
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          uploadId: currentSession.upload_id,
+          fileId: currentSession.file_id,
+          filename: file.name,
+          size: file.size,
+          mimeType: file.type || "application/octet-stream",
+          chunkSize: currentSession.chunk_size,
+          totalChunks: currentSession.total_chunks,
+          savedAt: Date.now(),
+        })
+      );
+    } catch {
+      // Ignore localStorage errors
+    }
+
+    // Determine pending chunks
+    const pendingIndices: number[] = [];
+    for (let i = 0; i < totalChunks; i++) {
+      if (!completedSet.has(i)) {
+        pendingIndices.push(i);
+      }
+    }
+
+    if (pendingIndices.length === 0) {
+      await verifyAndCompleteUpload(currentSession.upload_id, file.name);
+      return;
+    }
+
+    let queueCursor = 0;
+    const activeSet = new Set<number>();
+    const failedMap = new Map<number, string>();
+
+    // Initial bytes already completed
+    let totalLoadedBytes = Array.from(completedSet).reduce((sum, idx) => {
+      const start = idx * currentSession.chunk_size;
+      const end = Math.min(start + currentSession.chunk_size, file.size);
+      return sum + (end - start);
+    }, 0);
+
+    progressHistoryRef.current = [{ time: Date.now(), loaded: totalLoadedBytes }];
+
+    const updateMetrics = () => {
+      const now = Date.now();
+      progressHistoryRef.current.push({ time: now, loaded: totalLoadedBytes });
+      const cutoff = now - 4000;
+      progressHistoryRef.current = progressHistoryRef.current.filter((s) => s.time >= cutoff);
+
+      if (progressHistoryRef.current.length >= 2) {
+        const first = progressHistoryRef.current[0];
+        const last = progressHistoryRef.current[progressHistoryRef.current.length - 1];
+        const timeDiff = (last.time - first.time) / 1000;
+        const bytesDiff = last.loaded - first.loaded;
+        if (timeDiff > 0.4 && bytesDiff > 0) {
+          const speed = bytesDiff / timeDiff;
+          setUploadSpeed(speed);
+          const remaining = Math.max(0, file.size - totalLoadedBytes);
+          setEtaSeconds(speed > 0 ? remaining / speed : 0);
         }
+      }
+    };
 
-        if (completedSet.has(i)) {
-          continue;
+    const runWorker = async () => {
+      while (queueCursor < pendingIndices.length && !pausedRef.current && !cancelledRef.current) {
+        const chunkIndex = pendingIndices[queueCursor++];
+        if (completedSet.has(chunkIndex)) continue;
+
+        activeSet.add(chunkIndex);
+        setActiveWorkers(Array.from(activeSet));
+
+        const start = chunkIndex * currentSession.chunk_size;
+        const end = Math.min(start + currentSession.chunk_size, file.size);
+        const chunkBlob = file.slice(start, end);
+        const chunkSizeActual = end - start;
+
+        try {
+          await uploadChunkWithRetry(
+            currentSession.upload_id,
+            chunkIndex,
+            chunkBlob,
+            3,
+            abortController.signal,
+            (attempt) => {
+              setRetryingChunks((prev) => ({ ...prev, [chunkIndex]: attempt }));
+            }
+          );
+
+          setRetryingChunks((prev) => {
+            const next = { ...prev };
+            delete next[chunkIndex];
+            return next;
+          });
+
+          completedSet.add(chunkIndex);
+          setCompletedIndices(Array.from(completedSet));
+          failedMap.delete(chunkIndex);
+          totalLoadedBytes += chunkSizeActual;
+          updateMetrics();
+
+          setSession((prev) => {
+            if (!prev) return prev;
+            const completedCount = completedSet.size;
+            const progress = (completedCount / prev.total_chunks) * 100;
+            return {
+              ...prev,
+              completed_count: completedCount,
+              completed_indices: Array.from(completedSet),
+              progress_percent: progress,
+            };
+          });
+        } catch (err: any) {
+          if (abortController.signal.aborted) break;
+          // A single chunk failure must never abort the whole upload!
+          failedMap.set(chunkIndex, err.message || "Failed after 3 retries");
+          setFailedChunks(Object.fromEntries(failedMap.entries()));
+        } finally {
+          activeSet.delete(chunkIndex);
+          setActiveWorkers(Array.from(activeSet));
         }
-
-        setCurrentChunkIndex(i);
-
-        const start = i * latestSession.chunk_size;
-        const end = Math.min(start + latestSession.chunk_size, selectedFile.size);
-        const chunkBlob = selectedFile.slice(start, end);
-
-        await uploadChunk(latestSession.upload_id, i, chunkBlob);
-        completedSet.add(i);
-
-        latestSession = await fetchUploadSession(latestSession.upload_id);
-        setSession(latestSession);
       }
+    };
 
-      if (!pausedRef.current && !cancelledRef.current) {
-        setIsUploading(false);
-        setCompletedFileId(latestSession.file_id);
-        queryClient.invalidateQueries({ queryKey: ["files"] });
-        queryClient.invalidateQueries({ queryKey: ["nodes-stats"] });
-        queryClient.invalidateQueries({ queryKey: ["nodes"] });
-        queryClient.invalidateQueries({ queryKey: ["system/activity"] });
-      }
-    } catch (err: any) {
-      if (!cancelledRef.current) {
-        setErrorMsg(err.message || "Upload interrupted");
-        setIsUploading(false);
-      }
+    // Spawn up to MAX_PARALLEL workers
+    const workerPromises: Promise<void>[] = [];
+    const workerCount = Math.min(MAX_PARALLEL, pendingIndices.length);
+    for (let w = 0; w < workerCount; w++) {
+      workerPromises.push(runWorker());
+    }
+
+    await Promise.all(workerPromises);
+
+    if (pausedRef.current || cancelledRef.current) {
+      setIsUploading(false);
+      return;
+    }
+
+    if (failedMap.size > 0) {
+      setIsUploading(false);
+      setIsPaused(true);
+      setErrorMsg(
+        `${failedMap.size} chunk(s) encountered network/server errors after 3 retries. All ${completedSet.size} completed chunks remain safely stored on server. Click "Retry Failed Chunks" to continue.`
+      );
+      return;
+    }
+
+    if (completedSet.size === totalChunks) {
+      await verifyAndCompleteUpload(currentSession.upload_id, file.name);
     }
   };
 
@@ -168,6 +396,7 @@ export default function UploadPage() {
     setErrorMsg(null);
     setActionFeedback(null);
     setCompletedFileId(null);
+    setVerifiedChecksum(null);
 
     if (!hasConnectedDrives) {
       setErrorMsg("Upload blocked: No active Google Drive storage nodes are connected. Please connect at least one Google Drive account in Storage Nodes first.");
@@ -195,7 +424,7 @@ export default function UploadPage() {
         setSession(activeSession);
       }
 
-      await startUploadLoop(activeSession);
+      await startParallelUploadLoop(selectedFile, activeSession);
     } catch (err: any) {
       const msg = err.message || "Failed to initialize upload session";
       if (msg.includes("401") || msg.toLowerCase().includes("unauthorized") || msg.toLowerCase().includes("authentication required")) {
@@ -209,25 +438,55 @@ export default function UploadPage() {
 
   const handlePause = () => {
     pausedRef.current = true;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
     setIsPaused(true);
     setIsUploading(false);
+    setActiveWorkers([]);
   };
 
   const handleResume = async () => {
-    if (!session) return;
+    if (!selectedFile || !session) return;
     try {
       const refreshed = await fetchUploadSession(session.upload_id);
       setSession(refreshed);
-      await startUploadLoop(refreshed);
+      setFailedChunks({});
+      await startParallelUploadLoop(selectedFile, refreshed);
     } catch (err: any) {
       setErrorMsg(`Resume failed: ${err.message || err}`);
     }
   };
 
+  const handleRetryFailedChunks = async () => {
+    if (!selectedFile || !session) return;
+    setFailedChunks({});
+    setErrorMsg(null);
+    try {
+      const refreshed = await fetchUploadSession(session.upload_id);
+      setSession(refreshed);
+      await startParallelUploadLoop(selectedFile, refreshed);
+    } catch (err: any) {
+      setErrorMsg(`Retry failed: ${err.message || err}`);
+    }
+  };
+
   const handleCancel = async () => {
+    if (!window.confirm("Are you sure you want to cancel this upload? Partially stored chunks will be cleared from storage nodes.")) {
+      return;
+    }
+
     cancelledRef.current = true;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
     setIsUploading(false);
     setIsPaused(false);
+    setIsVerifying(false);
+    setActiveWorkers([]);
+    setFailedChunks({});
+    localStorage.removeItem(STORAGE_KEY);
+    setPendingResumption(null);
 
     if (session) {
       try {
@@ -238,7 +497,7 @@ export default function UploadPage() {
     }
 
     setSession(null);
-    setCurrentChunkIndex(null);
+    setCompletedIndices([]);
     setErrorMsg("Upload session was cancelled and partially stored chunks were cleared.");
   };
 
@@ -246,11 +505,17 @@ export default function UploadPage() {
     setSelectedFile(null);
     setSession(null);
     setCompletedFileId(null);
+    setVerifiedChecksum(null);
     setErrorMsg(null);
     setActionFeedback(null);
     setIsUploading(false);
     setIsPaused(false);
-    setCurrentChunkIndex(null);
+    setIsVerifying(false);
+    setFailedChunks({});
+    setActiveWorkers([]);
+    setCompletedIndices([]);
+    setUploadSpeed(0);
+    setEtaSeconds(0);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
@@ -284,7 +549,7 @@ export default function UploadPage() {
       setCompletedFileId(null);
       setSelectedFile(null);
       setSession(null);
-      setCurrentChunkIndex(null);
+      setVerifiedChecksum(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -304,9 +569,10 @@ export default function UploadPage() {
     downloadFile(completedFileId, filename);
   };
 
-  const progressPercent = session ? Math.round(session.progress_percent) : 0;
-  const completedCount = session?.completed_count || 0;
-  const totalChunks = session?.total_chunks || 0;
+  const totalChunks = session?.total_chunks || (selectedFile ? Math.ceil(selectedFile.size / CHUNK_SIZE) : 0);
+  const completedCount = completedIndices.length;
+  const progressPercent = totalChunks > 0 ? Math.min(100, Math.round((completedCount / totalChunks) * 100)) : 0;
+  const hasFailedChunks = Object.keys(failedChunks).length > 0;
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -317,7 +583,7 @@ export default function UploadPage() {
           Upload file
         </h1>
         <p className="text-xs text-gray-500 mt-0.5">
-          Files are sliced into resilient chunks and streamed directly into heterogeneous storage nodes with resumable failover support.
+          High-performance distributed chunk streaming with 2 MB chunks, 3-worker concurrency, per-chunk retry, and persistent resumption.
         </p>
       </div>
 
@@ -344,6 +610,45 @@ export default function UploadPage() {
             <Plus className="h-4 w-4" />
             Connect Drive Node
           </Link>
+        </div>
+      )}
+
+      {/* Persistent Resumption Banner (Found in localStorage on page refresh/return) */}
+      {pendingResumption && !selectedFile && (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/80 p-4 text-xs text-indigo-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600">
+              <RotateCcw className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="font-bold text-sm text-indigo-900">
+                Incomplete Upload Found ({Math.round(pendingResumption.session.progress_percent)}% completed)
+              </div>
+              <p className="text-indigo-800 mt-0.5 leading-relaxed">
+                <strong>{pendingResumption.saved.filename}</strong> ({formatBytes(pendingResumption.saved.size)}) was interrupted with {pendingResumption.session.completed_count} of {pendingResumption.session.total_chunks} chunks stored on server. Select or drop this file to resume immediately without losing progress.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+            <Button
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+              className="h-8 px-3 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-xs"
+            >
+              Select File to Resume
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                localStorage.removeItem(STORAGE_KEY);
+                setPendingResumption(null);
+              }}
+              className="h-8 px-2 text-xs text-gray-500 hover:text-slate-900"
+            >
+              Dismiss
+            </Button>
+          </div>
         </div>
       )}
 
@@ -397,8 +702,21 @@ export default function UploadPage() {
       )}
 
       <div className="rounded-xl border border-gray-200/80 bg-white p-6 shadow-xs space-y-6">
-        {/* Success State */}
-        {completedFileId ? (
+        {/* Verification in Progress State */}
+        {isVerifying ? (
+          <div className="text-center py-12 space-y-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-600">
+              <Loader2 className="h-8 w-8 animate-spin" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">Verifying Final Hash & Integrity</h3>
+              <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+                All {totalChunks} chunks have reached your storage nodes. Validating composite SHA-256 integrity hash before marking file as READY...
+              </p>
+            </div>
+          </div>
+        ) : completedFileId ? (
+          /* Success State */
           <div className="text-center py-8 space-y-4">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600">
               <CheckCircle2 className="h-8 w-8" />
@@ -410,6 +728,12 @@ export default function UploadPage() {
                 {formatBytes(session?.total_size || selectedFile?.size || 0)}) was successfully chunked into{" "}
                 {totalChunks} chunks and distributed across storage nodes.
               </p>
+              {verifiedChecksum && (
+                <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-mono text-emerald-800">
+                  <Check className="h-3 w-3 text-emerald-600" />
+                  <span>SHA-256 Verified: {verifiedChecksum.substring(0, 16)}...</span>
+                </div>
+              )}
             </div>
 
             {actionFeedback && (
@@ -525,7 +849,7 @@ export default function UploadPage() {
                   Choose a file or drag & drop it here
                 </div>
                 <p className="text-xs text-gray-500 max-w-sm">
-                  Resumable session uploads slice files into resilient 2 MB chunks. Interruptions can be retried without re-uploading stored chunks.
+                  Resumable 2 MB chunks with 3-worker concurrency. Refreshing or network drops resume from the last completed chunk without starting over.
                 </p>
 
                 <div className="mt-4 inline-flex items-center justify-center rounded-lg bg-white text-slate-800 border border-gray-200 shadow-xs h-8 px-3 text-xs font-medium pointer-events-none">
@@ -536,19 +860,20 @@ export default function UploadPage() {
 
             {/* Selected File Card */}
             {selectedFile && !isUploading && !isPaused && (
-              <div className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50/60 p-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-gray-200 bg-gray-50/60 p-4">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white border border-gray-200 shadow-xs text-indigo-600">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white border border-gray-200 shadow-xs text-indigo-600 shrink-0">
                     <FileText className="h-5 w-5" />
                   </div>
                   <div>
                     <div className="text-sm font-semibold text-slate-900">{selectedFile.name}</div>
                     <div className="text-xs text-gray-500">
-                      {formatBytes(selectedFile.size)} · {selectedFile.type || "application/octet-stream"}
+                      {formatBytes(selectedFile.size)} · {selectedFile.type || "application/octet-stream"} ·{" "}
+                      {totalChunks} chunks (2 MB each)
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
                   <Button variant="ghost" size="sm" onClick={handleReset} className="text-xs">
                     Change
                   </Button>
@@ -556,19 +881,20 @@ export default function UploadPage() {
                     size="sm"
                     disabled={!hasConnectedDrives}
                     onClick={handleStartUpload}
-                    className="flex items-center gap-1.5 text-xs bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                    className="flex items-center gap-1.5 text-xs bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shadow-xs"
                     title={!hasConnectedDrives ? "Connect at least one Google Drive account first" : undefined}
                   >
                     <UploadCloud className="h-4 w-4" />
-                    Start Resumable Upload
+                    {completedCount > 0 ? `Resume Upload (${completedCount}/${totalChunks})` : "Start Resumable Upload"}
                   </Button>
                 </div>
               </div>
             )}
 
-            {/* Live Upload Progress */}
+            {/* Live Upload Progress Panel */}
             {(isUploading || isPaused) && (
-              <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-5 space-y-4">
+              <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-5 space-y-4 shadow-xs">
+                {/* Header with Title and Percent */}
                 <div className="flex items-center justify-between text-sm">
                   <div className="flex items-center gap-2">
                     {isPaused ? (
@@ -579,7 +905,7 @@ export default function UploadPage() {
                       <div className="flex items-center gap-2">
                         <UploadCloud className="h-4 w-4 text-indigo-600 animate-pulse" />
                         <span className="font-semibold text-slate-900 text-xs">
-                          Uploading Chunk {currentChunkIndex !== null ? currentChunkIndex + 1 : 1} of {totalChunks}...
+                          Uploading: Chunk {completedCount + 1} of {totalChunks}
                         </span>
                       </div>
                     )}
@@ -587,15 +913,79 @@ export default function UploadPage() {
                   <span className="font-mono text-indigo-600 font-bold text-xs">{progressPercent}%</span>
                 </div>
 
+                {/* Progress Bar */}
                 <Progress value={progressPercent} className="h-2.5" />
 
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-gray-500">
-                  <span>
-                    {completedCount} of {totalChunks} chunks completed (
-                    {formatBytes(completedCount * CHUNK_SIZE)} of {formatBytes(selectedFile?.size || 0)})
+                {/* Live Real-Time Telemetry Bar (Chunk x/y, Speed, ETA) */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 py-2 px-3 rounded-lg bg-white border border-gray-200 text-xs text-slate-700">
+                  <div className="flex items-center gap-1.5">
+                    <Layers className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+                    <span>
+                      <strong className="font-semibold text-slate-900">{completedCount}</strong> of{" "}
+                      <strong className="font-semibold text-slate-900">{totalChunks}</strong> chunks
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <Zap className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                    <span>
+                      Speed:{" "}
+                      <strong className="font-semibold text-slate-900">
+                        {uploadSpeed > 0 ? `${formatBytes(uploadSpeed)}/s` : "Calculating..."}
+                      </strong>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                    <span>
+                      ETA:{" "}
+                      <strong className="font-semibold text-slate-900">
+                        {isPaused ? "Paused" : formatETA(etaSeconds)}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Active Parallel Workers Badges (Max 3) */}
+                {isUploading && activeWorkers.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-500 pt-1">
+                    <span className="text-[11px] font-medium text-gray-400">Parallel Workers (3 max):</span>
+                    {activeWorkers.map((idx) => {
+                      const retryAttempt = retryingChunks[idx];
+                      return (
+                        <span
+                          key={idx}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 font-mono text-[11px] animate-pulse"
+                        >
+                          <Loader2 className="h-3 w-3 animate-spin text-indigo-500" />
+                          <span>Chunk #{idx + 1}</span>
+                          {retryAttempt && retryAttempt > 1 && (
+                            <span className="text-amber-600 font-semibold">(retry {retryAttempt}/3)</span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Footer Controls: Pause / Resume / Cancel */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-gray-500 pt-2 border-t border-gray-200/70">
+                  <span className="text-[11px]">
+                    {formatBytes(completedCount * CHUNK_SIZE)} of {formatBytes(selectedFile?.size || 0)} stored
                   </span>
 
                   <div className="flex items-center gap-2">
+                    {hasFailedChunks && (
+                      <Button
+                        size="sm"
+                        onClick={handleRetryFailedChunks}
+                        className="h-7 px-2.5 text-xs flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white font-medium"
+                      >
+                        <RotateCcw className="h-3 w-3" /> Retry Failed Chunks
+                      </Button>
+                    )}
+
                     {isUploading ? (
                       <Button
                         variant="secondary"
@@ -626,26 +1016,33 @@ export default function UploadPage() {
                   </div>
                 </div>
 
-                {/* Visual Chunk Distribution Map */}
-                {totalChunks > 0 && totalChunks <= 60 && (
+                {/* Visual Chunk Grid Map */}
+                {totalChunks > 0 && totalChunks <= 120 && (
                   <div className="pt-2 border-t border-gray-200/80">
-                    <div className="text-[11px] font-mono text-gray-500 mb-1.5 flex items-center gap-1">
-                      <Layers className="h-3 w-3 text-indigo-600" />
-                      Chunk Map ({completedCount}/{totalChunks}):
+                    <div className="text-[11px] font-mono text-gray-500 mb-1.5 flex items-center justify-between">
+                      <div className="flex items-center gap-1">
+                        <Layers className="h-3 w-3 text-indigo-600" />
+                        <span>Chunk Grid Map ({completedCount}/{totalChunks}):</span>
+                      </div>
+                      <span className="text-[10px] text-gray-400">Green: Stored · Blue: Active · Red: Retried</span>
                     </div>
                     <div className="flex flex-wrap gap-1">
                       {Array.from({ length: totalChunks }).map((_, idx) => {
-                        const isCompleted = session?.completed_indices?.includes(idx);
-                        const isCurrent = currentChunkIndex === idx;
+                        const isCompleted = completedIndices.includes(idx);
+                        const isActive = activeWorkers.includes(idx);
+                        const isFailed = failedChunks[idx] !== undefined;
 
-                        let bg = "bg-gray-200 text-gray-600";
-                        if (isCompleted) bg = "bg-emerald-600 text-white";
-                        else if (isCurrent) bg = "bg-amber-400 text-slate-900 font-bold animate-pulse";
+                        let bg = "bg-gray-100 text-gray-500 border border-gray-200";
+                        if (isCompleted) bg = "bg-emerald-600 text-white border-transparent";
+                        else if (isActive) bg = "bg-indigo-600 text-white font-bold animate-pulse border-transparent";
+                        else if (isFailed) bg = "bg-rose-500 text-white border-transparent";
 
                         return (
                           <span
                             key={idx}
-                            title={`Chunk #${idx}: ${isCompleted ? "Completed" : isCurrent ? "Uploading..." : "Pending"}`}
+                            title={`Chunk #${idx + 1}: ${
+                              isCompleted ? "Completed" : isActive ? "Uploading (parallel worker)" : isFailed ? "Failed" : "Pending"
+                            }`}
                             className={`h-5 w-6 rounded text-[10px] flex items-center justify-center font-mono ${bg}`}
                           >
                             {idx + 1}
@@ -660,19 +1057,19 @@ export default function UploadPage() {
 
             {/* Error Box */}
             {errorMsg && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900 flex items-center justify-between gap-2 shadow-xs">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
-                  <span>{errorMsg}</span>
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                  <span className="leading-relaxed">{errorMsg}</span>
                 </div>
                 {session && !isUploading && (
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={handleResume}
-                    className="h-7 px-2 text-xs flex items-center gap-1 border-rose-300 bg-white text-rose-900 hover:bg-rose-50"
+                    onClick={hasFailedChunks ? handleRetryFailedChunks : handleResume}
+                    className="h-7 px-2.5 text-xs flex items-center gap-1 border-rose-300 bg-white text-rose-900 hover:bg-rose-50 shrink-0 self-start sm:self-auto"
                   >
-                    <RotateCcw className="h-3 w-3" /> Retry Resume
+                    <RotateCcw className="h-3 w-3" /> {hasFailedChunks ? "Retry Failed Chunks" : "Resume"}
                   </Button>
                 )}
               </div>
