@@ -66,8 +66,10 @@ type FileRepository interface {
 	CreateFile(ctx context.Context, file *FileRecord) error
 	GetFile(ctx context.Context, id string) (*FileRecord, error)
 	ListFilesByUser(ctx context.Context, userID string) ([]*FileRecord, error)
+	ListStuckDeletingFiles(ctx context.Context, olderThan time.Duration) ([]*FileRecord, error)
 	UpdateFileStatus(ctx context.Context, id string, status string) error
 	UpdateFileChecksum(ctx context.Context, id string, checksum string) error
+	UpdateFileError(ctx context.Context, id string, status string, errMsg string) error
 	DeleteFile(ctx context.Context, id string) error
 }
 
@@ -280,26 +282,32 @@ type postgresFileRepo struct{ db *sql.DB }
 
 func (r *postgresFileRepo) CreateFile(ctx context.Context, file *FileRecord) error {
 	query := `
-		INSERT INTO files (id, user_id, filename, size, mime_type, chunk_size, total_chunks, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO files (id, user_id, filename, size, mime_type, chunk_size, total_chunks, status, checksum, error_message, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 	`
 	now := time.Now().UTC()
-	file.CreatedAt = now
-	file.UpdatedAt = now
+	if file.CreatedAt.IsZero() {
+		file.CreatedAt = now
+	}
+	if file.UpdatedAt.IsZero() {
+		file.UpdatedAt = now
+	}
 	_, err := r.db.ExecContext(ctx, query,
 		file.ID, file.UserID, file.Filename, file.Size, file.MimeType,
-		file.ChunkSize, file.TotalChunks, file.Status, file.CreatedAt, file.UpdatedAt)
+		file.ChunkSize, file.TotalChunks, file.Status, file.Checksum, file.ErrorMessage, file.CreatedAt, file.UpdatedAt)
 	return err
 }
 
 func (r *postgresFileRepo) GetFile(ctx context.Context, id string) (*FileRecord, error) {
 	query := `
-		SELECT id, user_id, filename, size, mime_type, chunk_size, total_chunks, status, created_at, updated_at
+		SELECT id, user_id, filename, size, mime_type, chunk_size, total_chunks, status,
+		       COALESCE(checksum, ''), COALESCE(error_message, ''), created_at, updated_at
 		FROM files WHERE id = $1
 	`
 	row := r.db.QueryRowContext(ctx, query, id)
 	var f FileRecord
-	if err := row.Scan(&f.ID, &f.UserID, &f.Filename, &f.Size, &f.MimeType, &f.ChunkSize, &f.TotalChunks, &f.Status, &f.CreatedAt, &f.UpdatedAt); err != nil {
+	if err := row.Scan(&f.ID, &f.UserID, &f.Filename, &f.Size, &f.MimeType, &f.ChunkSize, &f.TotalChunks, &f.Status,
+		&f.Checksum, &f.ErrorMessage, &f.CreatedAt, &f.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -311,8 +319,9 @@ func (r *postgresFileRepo) GetFile(ctx context.Context, id string) (*FileRecord,
 func (r *postgresFileRepo) ListFilesByUser(ctx context.Context, userID string) ([]*FileRecord, error) {
 	if userID == "" {
 		query := `
-			SELECT id, user_id, filename, size, mime_type, chunk_size, total_chunks, status, created_at, updated_at
-			FROM files ORDER BY created_at DESC
+			SELECT id, user_id, filename, size, mime_type, chunk_size, total_chunks, status,
+			       COALESCE(checksum, ''), COALESCE(error_message, ''), created_at, updated_at
+			FROM files WHERE status != 'DELETED' ORDER BY created_at DESC
 		`
 		rows, err := r.db.QueryContext(ctx, query)
 		if err != nil {
@@ -323,7 +332,8 @@ func (r *postgresFileRepo) ListFilesByUser(ctx context.Context, userID string) (
 		var files []*FileRecord
 		for rows.Next() {
 			var f FileRecord
-			if err := rows.Scan(&f.ID, &f.UserID, &f.Filename, &f.Size, &f.MimeType, &f.ChunkSize, &f.TotalChunks, &f.Status, &f.CreatedAt, &f.UpdatedAt); err != nil {
+			if err := rows.Scan(&f.ID, &f.UserID, &f.Filename, &f.Size, &f.MimeType, &f.ChunkSize, &f.TotalChunks, &f.Status,
+				&f.Checksum, &f.ErrorMessage, &f.CreatedAt, &f.UpdatedAt); err != nil {
 				return nil, err
 			}
 			files = append(files, &f)
@@ -332,8 +342,9 @@ func (r *postgresFileRepo) ListFilesByUser(ctx context.Context, userID string) (
 	}
 
 	query := `
-		SELECT id, user_id, filename, size, mime_type, chunk_size, total_chunks, status, created_at, updated_at
-		FROM files WHERE user_id = $1 ORDER BY created_at DESC
+		SELECT id, user_id, filename, size, mime_type, chunk_size, total_chunks, status,
+		       COALESCE(checksum, ''), COALESCE(error_message, ''), created_at, updated_at
+		FROM files WHERE user_id = $1 AND status != 'DELETED' ORDER BY created_at DESC
 	`
 	rows, err := r.db.QueryContext(ctx, query, userID)
 	if err != nil {
@@ -344,7 +355,36 @@ func (r *postgresFileRepo) ListFilesByUser(ctx context.Context, userID string) (
 	var files []*FileRecord
 	for rows.Next() {
 		var f FileRecord
-		if err := rows.Scan(&f.ID, &f.UserID, &f.Filename, &f.Size, &f.MimeType, &f.ChunkSize, &f.TotalChunks, &f.Status, &f.CreatedAt, &f.UpdatedAt); err != nil {
+		if err := rows.Scan(&f.ID, &f.UserID, &f.Filename, &f.Size, &f.MimeType, &f.ChunkSize, &f.TotalChunks, &f.Status,
+			&f.Checksum, &f.ErrorMessage, &f.CreatedAt, &f.UpdatedAt); err != nil {
+			return nil, err
+		}
+		files = append(files, &f)
+	}
+	return files, rows.Err()
+}
+
+func (r *postgresFileRepo) ListStuckDeletingFiles(ctx context.Context, olderThan time.Duration) ([]*FileRecord, error) {
+	threshold := time.Now().UTC().Add(-olderThan)
+	query := `
+		SELECT id, user_id, filename, size, mime_type, chunk_size, total_chunks, status,
+		       COALESCE(checksum, ''), COALESCE(error_message, ''), created_at, updated_at
+		FROM files
+		WHERE status = 'DELETING'
+		  AND (updated_at <= $1 OR created_at <= $1)
+		ORDER BY updated_at ASC
+	`
+	rows, err := r.db.QueryContext(ctx, query, threshold)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var files []*FileRecord
+	for rows.Next() {
+		var f FileRecord
+		if err := rows.Scan(&f.ID, &f.UserID, &f.Filename, &f.Size, &f.MimeType, &f.ChunkSize, &f.TotalChunks, &f.Status,
+			&f.Checksum, &f.ErrorMessage, &f.CreatedAt, &f.UpdatedAt); err != nil {
 			return nil, err
 		}
 		files = append(files, &f)
@@ -353,8 +393,14 @@ func (r *postgresFileRepo) ListFilesByUser(ctx context.Context, userID string) (
 }
 
 func (r *postgresFileRepo) UpdateFileStatus(ctx context.Context, id string, status string) error {
-	query := `UPDATE files SET status = $1, updated_at = $2 WHERE id = $3`
+	query := `UPDATE files SET status = $1, error_message = CASE WHEN $1 = 'DELETED' THEN '' ELSE error_message END, updated_at = $2 WHERE id = $3`
 	_, err := r.db.ExecContext(ctx, query, status, time.Now().UTC(), id)
+	return err
+}
+
+func (r *postgresFileRepo) UpdateFileError(ctx context.Context, id string, status string, errMsg string) error {
+	query := `UPDATE files SET status = $1, error_message = $2, updated_at = $3 WHERE id = $4`
+	_, err := r.db.ExecContext(ctx, query, status, errMsg, time.Now().UTC(), id)
 	return err
 }
 
@@ -905,8 +951,12 @@ func (r *memFileRepo) CreateFile(ctx context.Context, file *FileRecord) error {
 		return ErrDuplicateKey
 	}
 	now := time.Now().UTC()
-	file.CreatedAt = now
-	file.UpdatedAt = now
+	if file.CreatedAt.IsZero() {
+		file.CreatedAt = now
+	}
+	if file.UpdatedAt.IsZero() {
+		file.UpdatedAt = now
+	}
 	r.repo.files[file.ID] = file
 	return nil
 }
@@ -926,7 +976,20 @@ func (r *memFileRepo) ListFilesByUser(ctx context.Context, userID string) ([]*Fi
 	defer r.repo.mu.RUnlock()
 	var list []*FileRecord
 	for _, f := range r.repo.files {
-		if userID == "" || f.UserID == userID {
+		if (userID == "" || f.UserID == userID) && f.Status != "DELETED" {
+			list = append(list, f)
+		}
+	}
+	return list, nil
+}
+
+func (r *memFileRepo) ListStuckDeletingFiles(ctx context.Context, olderThan time.Duration) ([]*FileRecord, error) {
+	r.repo.mu.RLock()
+	defer r.repo.mu.RUnlock()
+	threshold := time.Now().UTC().Add(-olderThan)
+	var list []*FileRecord
+	for _, f := range r.repo.files {
+		if f.Status == "DELETING" && (f.UpdatedAt.Before(threshold) || f.CreatedAt.Before(threshold) || f.UpdatedAt.Equal(threshold) || f.CreatedAt.Equal(threshold)) {
 			list = append(list, f)
 		}
 	}
@@ -941,6 +1004,22 @@ func (r *memFileRepo) UpdateFileStatus(ctx context.Context, id string, status st
 		return ErrNotFound
 	}
 	f.Status = status
+	if status == "DELETED" {
+		f.ErrorMessage = ""
+	}
+	f.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
+func (r *memFileRepo) UpdateFileError(ctx context.Context, id string, status string, errMsg string) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	f, ok := r.repo.files[id]
+	if !ok {
+		return ErrNotFound
+	}
+	f.Status = status
+	f.ErrorMessage = errMsg
 	f.UpdatedAt = time.Now().UTC()
 	return nil
 }

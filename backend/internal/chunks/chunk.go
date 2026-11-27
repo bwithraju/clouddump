@@ -85,27 +85,29 @@ func (c *ChunkMetadata) AllStorageNodes() []string {
 type FileStatus string
 
 const (
-	FileStatusUploading FileStatus = "UPLOADING"
-	FileStatusCompleted FileStatus = "COMPLETED"
-	FileStatusDegraded  FileStatus = "DEGRADED"
-	FileStatusFailed    FileStatus = "FAILED"
-	FileStatusDeleting  FileStatus = "DELETING"
-	FileStatusDeleted   FileStatus = "DELETED"
+	FileStatusUploading      FileStatus = "UPLOADING"
+	FileStatusCompleted      FileStatus = "COMPLETED"
+	FileStatusDegraded       FileStatus = "DEGRADED"
+	FileStatusFailed         FileStatus = "FAILED"
+	FileStatusDeleting       FileStatus = "DELETING"
+	FileStatusDeleted        FileStatus = "DELETED"
+	FileStatusDeletionFailed FileStatus = "DELETION_FAILED"
 )
 
 // FileMetadata represents a logical user file distributed across storage nodes.
 type FileMetadata struct {
-	ID          string           `json:"id"`
-	UserID      string           `json:"user_id"`
-	Filename    string           `json:"filename"`
-	Size        int64            `json:"size"`
-	MimeType    string           `json:"mime_type"`
-	ChunkSize   int64            `json:"chunk_size"`
-	TotalChunks int              `json:"total_chunks"`
-	Status      FileStatus       `json:"status"`
-	Chunks      []*ChunkMetadata `json:"chunks"`
-	CreatedAt   time.Time        `json:"created_at"`
-	UpdatedAt   time.Time        `json:"updated_at"`
+	ID           string           `json:"id"`
+	UserID       string           `json:"user_id"`
+	Filename     string           `json:"filename"`
+	Size         int64            `json:"size"`
+	MimeType     string           `json:"mime_type"`
+	ChunkSize    int64            `json:"chunk_size"`
+	TotalChunks  int              `json:"total_chunks"`
+	Status       FileStatus       `json:"status"`
+	ErrorMessage string           `json:"error_message,omitempty"`
+	Chunks       []*ChunkMetadata `json:"chunks"`
+	CreatedAt    time.Time        `json:"created_at"`
+	UpdatedAt    time.Time        `json:"updated_at"`
 }
 
 // CalculateTotalChunks computes the expected number of chunks for a given file size and chunk size.

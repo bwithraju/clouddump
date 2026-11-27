@@ -14,6 +14,8 @@ import {
   Layers,
   AlertCircle,
   Copy,
+  Loader2,
+  RefreshCw,
 } from "lucide-react";
 import { useFileDetails, useDeleteFile } from "@/hooks/use-files";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -100,19 +102,34 @@ export default function FileDetailsPage() {
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl font-bold tracking-tight text-slate-900">{file.filename}</h1>
-              <Badge
-                variant={
-                  file.status === "COMPLETED"
-                    ? "success"
-                    : file.status === "UPLOADING"
-                    ? "warning"
-                    : file.status === "DEGRADED"
-                    ? "warning"
-                    : "destructive"
-                }
-              >
-                {file.status}
-              </Badge>
+              {file.status === "DELETING" ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 border border-amber-200">
+                  <Loader2 className="h-3 w-3 animate-spin text-amber-600 shrink-0" />
+                  <span>Deleting...</span>
+                </span>
+              ) : file.status === "DELETION_FAILED" ? (
+                <span
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 border border-rose-200 cursor-help"
+                  title={file.error_message || "Deletion failed on one or more storage nodes"}
+                >
+                  <AlertCircle className="h-3 w-3 text-rose-600 shrink-0" />
+                  <span>Deletion Failed</span>
+                </span>
+              ) : (
+                <Badge
+                  variant={
+                    file.status === "COMPLETED"
+                      ? "success"
+                      : file.status === "UPLOADING"
+                      ? "warning"
+                      : file.status === "DEGRADED"
+                      ? "warning"
+                      : "destructive"
+                  }
+                >
+                  {file.status}
+                </Badge>
+              )}
             </div>
             <div className="text-[11px] text-gray-400 font-mono mt-0.5">{file.id}</div>
           </div>
@@ -122,8 +139,8 @@ export default function FileDetailsPage() {
           <Button
             onClick={() => downloadFile(file.id, file.filename)}
             disabled={file.status !== "COMPLETED"}
-            className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white shadow-xs"
-            title={file.status === "DEGRADED" ? "File is degraded: node offline" : "Download File"}
+            className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white shadow-xs disabled:opacity-40"
+            title={file.status === "DEGRADED" ? "File is degraded: node offline" : file.status === "DELETING" ? "File is being deleted" : "Download File"}
           >
             <Download className="h-4 w-4" />
             Download File
@@ -132,14 +149,61 @@ export default function FileDetailsPage() {
           <Button
             variant="destructive"
             onClick={handleDelete}
-            disabled={isDeleting}
+            disabled={isDeleting || file.status === "DELETING"}
             className="flex items-center gap-2 shadow-xs"
           >
-            <Trash2 className="h-4 w-4" />
-            {isDeleting ? "Deleting..." : "Delete"}
+            {isDeleting || file.status === "DELETING" ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : file.status === "DELETION_FAILED" ? (
+              <RefreshCw className="h-4 w-4" />
+            ) : (
+              <Trash2 className="h-4 w-4" />
+            )}
+            {isDeleting
+              ? "Deleting..."
+              : file.status === "DELETING"
+              ? "Deleting..."
+              : file.status === "DELETION_FAILED"
+              ? "Retry Deletion"
+              : "Delete"}
           </Button>
         </div>
       </div>
+
+      {/* Deletion Failed Alert Banner */}
+      {file.status === "DELETION_FAILED" && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50/90 p-4 flex items-start gap-3 text-rose-900 shadow-xs">
+          <AlertCircle className="h-5 w-5 text-rose-600 shrink-0 mt-0.5" />
+          <div className="space-y-1 text-xs flex-1">
+            <div className="font-semibold text-rose-800">Chunk Deletion Error</div>
+            <p className="text-rose-700/90">
+              {file.error_message || "One or more remote chunks could not be verified or purged from the storage provider. Click Retry Deletion to re-run the cleanup worker."}
+            </p>
+          </div>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={handleDelete}
+            disabled={isDeleting}
+            className="shrink-0 text-xs"
+          >
+            {isDeleting ? "Retrying..." : "Retry Deletion"}
+          </Button>
+        </div>
+      )}
+
+      {/* Deleting In Progress Banner */}
+      {file.status === "DELETING" && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-4 flex items-start gap-3 text-amber-900 shadow-xs">
+          <Loader2 className="h-5 w-5 text-amber-600 animate-spin shrink-0 mt-0.5" />
+          <div className="space-y-1 text-xs">
+            <div className="font-semibold">File Deletion in Progress</div>
+            <p className="text-amber-800/90">
+              Background deletion workers are purging chunks across registered storage nodes with exponential backoff and timeout safeguards. The file will transition to DELETED once all targets are cleared.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Degraded Alert Banner */}
       {file.status === "DEGRADED" && (

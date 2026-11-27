@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS files (
     chunk_size BIGINT NOT NULL CHECK (chunk_size > 0),
     total_chunks INT NOT NULL CHECK (total_chunks >= 0),
     status VARCHAR(32) NOT NULL DEFAULT 'UPLOADING',
+    error_message TEXT DEFAULT '',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -182,6 +183,8 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	_, _ = tx.ExecContext(ctx, "ALTER TABLE storage_nodes ADD COLUMN IF NOT EXISTS account_email VARCHAR(255) DEFAULT '';")
 	// Schema Evolutions: Ensure checksum column exists on files table
 	_, _ = tx.ExecContext(ctx, "ALTER TABLE files ADD COLUMN IF NOT EXISTS checksum VARCHAR(64) DEFAULT '';")
+	// Schema Evolutions: Ensure error_message column exists on files table
+	_, _ = tx.ExecContext(ctx, "ALTER TABLE files ADD COLUMN IF NOT EXISTS error_message TEXT DEFAULT '';")
 
 	return tx.Commit()
 }

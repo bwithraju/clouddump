@@ -159,7 +159,7 @@ export default function StorageNodesPage() {
           <Button
             size="sm"
             onClick={() => setAddNodeModalOpen(true)}
-            className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs inline-flex items-center gap-1.5 shadow-xs font-semibold px-4 h-9 whitespace-nowrap shrink-0"
+            className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs inline-flex flex-nowrap items-center gap-1.5 shadow-xs font-semibold px-4 h-9 whitespace-nowrap shrink-0 min-w-fit"
           >
             <Plus className="h-4 w-4 shrink-0" />
             <span className="whitespace-nowrap">Add New Node</span>

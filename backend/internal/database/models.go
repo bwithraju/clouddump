@@ -31,17 +31,18 @@ type StorageNodeRecord struct {
 
 // FileRecord represents a file metadata entry persisted in PostgreSQL.
 type FileRecord struct {
-	ID          string    `json:"id" db:"id"`
-	UserID      string    `json:"user_id" db:"user_id"`
-	Filename    string    `json:"filename" db:"filename"`
-	Size        int64     `json:"size" db:"size"`
-	MimeType    string    `json:"mime_type" db:"mime_type"`
-	ChunkSize   int64     `json:"chunk_size" db:"chunk_size"`
-	TotalChunks int       `json:"total_chunks" db:"total_chunks"`
-	Status      string    `json:"status" db:"status"`
-	Checksum    string    `json:"checksum,omitempty" db:"checksum"`
-	CreatedAt   time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at" db:"updated_at"`
+	ID           string    `json:"id" db:"id"`
+	UserID       string    `json:"user_id" db:"user_id"`
+	Filename     string    `json:"filename" db:"filename"`
+	Size         int64     `json:"size" db:"size"`
+	MimeType     string    `json:"mime_type" db:"mime_type"`
+	ChunkSize    int64     `json:"chunk_size" db:"chunk_size"`
+	TotalChunks  int       `json:"total_chunks" db:"total_chunks"`
+	Status       string    `json:"status" db:"status"`
+	Checksum     string    `json:"checksum,omitempty" db:"checksum"`
+	ErrorMessage string    `json:"error_message,omitempty" db:"error_message"`
+	CreatedAt    time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // UploadSessionRecord represents a persistent upload session in PostgreSQL.

@@ -29,7 +29,8 @@ export interface FileRecord {
   mime_type: string;
   chunk_size: number;
   total_chunks: number;
-  status: "UPLOADING" | "COMPLETED" | "FAILED" | "DEGRADED" | string;
+  status: "UPLOADING" | "COMPLETED" | "FAILED" | "DEGRADED" | "DELETING" | "DELETION_FAILED" | "DELETED" | string;
+  error_message?: string;
   created_at: string;
   updated_at: string;
 }

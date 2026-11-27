@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,10 +35,20 @@ type gdriveTestEnvironment struct {
 	oauthService   *auth.OAuthService
 	gdriveServer   *httptest.Server
 	storedChunks   map[string][]byte
+	chunksMu       *sync.RWMutex
+}
+
+func (e *gdriveTestEnvironment) getStoredChunksCount() int {
+	if e.chunksMu != nil {
+		e.chunksMu.RLock()
+		defer e.chunksMu.RUnlock()
+	}
+	return len(e.storedChunks)
 }
 
 func setupGDriveTestEnvironment(t *testing.T) *gdriveTestEnvironment {
 	storedChunks := make(map[string][]byte)
+	var chunksMu sync.RWMutex
 	var uploadCounter int64
 
 	// Mock Google Drive and OAuth Server
@@ -109,7 +120,9 @@ func setupGDriveTestEnvironment(t *testing.T) *gdriveTestEnvironment {
 				return
 			}
 			objID := "gdrive_obj_" + idStr
+			chunksMu.Lock()
 			storedChunks[objID] = data
+			chunksMu.Unlock()
 
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
@@ -156,7 +169,9 @@ func setupGDriveTestEnvironment(t *testing.T) *gdriveTestEnvironment {
 					_, _ = w.Write(bytes.Repeat([]byte("GDriveFileData123!"), 7281)) // 131058 bytes ~128KB
 					return
 				}
+				chunksMu.RLock()
 				data, exists := storedChunks[objID]
+				chunksMu.RUnlock()
 				if !exists {
 					http.Error(w, "File not found", http.StatusNotFound)
 					return
@@ -184,7 +199,9 @@ func setupGDriveTestEnvironment(t *testing.T) *gdriveTestEnvironment {
 		// Mock Download Chunk: GET /files/:id?alt=media
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/files/") {
 			objID := strings.TrimPrefix(r.URL.Path, "/files/")
+			chunksMu.RLock()
 			data, exists := storedChunks[objID]
+			chunksMu.RUnlock()
 			if !exists {
 				http.Error(w, "File not found", http.StatusNotFound)
 				return
@@ -198,7 +215,9 @@ func setupGDriveTestEnvironment(t *testing.T) *gdriveTestEnvironment {
 		// Mock Delete Chunk: DELETE /files/:id
 		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/files/") {
 			objID := strings.TrimPrefix(r.URL.Path, "/files/")
+			chunksMu.Lock()
 			delete(storedChunks, objID)
+			chunksMu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -254,6 +273,7 @@ func setupGDriveTestEnvironment(t *testing.T) *gdriveTestEnvironment {
 		oauthService:   oauthService,
 		gdriveServer:   mockServer,
 		storedChunks:   storedChunks,
+		chunksMu:       &chunksMu,
 	}
 }
 
@@ -423,8 +443,8 @@ func TestGDrive_EndToEndFileLifecycle(t *testing.T) {
 	}
 
 	// Verify chunks were stored on the mock Google Drive server
-	if len(env.storedChunks) < 3 {
-		t.Errorf("expected at least 3 chunks stored in Drive, got %d", len(env.storedChunks))
+	if env.getStoredChunksCount() < 3 {
+		t.Errorf("expected at least 3 chunks stored in Drive, got %d", env.getStoredChunksCount())
 	}
 
 	// 2. Download File and Verify Reconstruction
@@ -448,12 +468,20 @@ func TestGDrive_EndToEndFileLifecycle(t *testing.T) {
 	delRec := httptest.NewRecorder()
 	env.router.ServeHTTP(delRec, delReq)
 
-	if delRec.Code != http.StatusOK {
+	if delRec.Code != http.StatusOK && delRec.Code != http.StatusAccepted {
 		t.Fatalf("delete failed: %d - %s", delRec.Code, delRec.Body.String())
 	}
 
-	if len(env.storedChunks) != 0 {
-		t.Errorf("expected all chunks deleted from Drive, remaining: %d", len(env.storedChunks))
+	var remaining int
+	for i := 0; i < 30; i++ {
+		remaining = env.getStoredChunksCount()
+		if remaining == 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if remaining != 0 {
+		t.Errorf("expected all chunks deleted from Drive, remaining: %d", remaining)
 	}
 }
 

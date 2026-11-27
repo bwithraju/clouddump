@@ -16,6 +16,7 @@ import (
 	"github.com/bwithraju/clouddump/backend/internal/chunks"
 	"github.com/bwithraju/clouddump/backend/internal/database"
 	"github.com/bwithraju/clouddump/backend/internal/storage"
+	"github.com/bwithraju/clouddump/backend/internal/workers"
 )
 
 // ChunkDistributorInterface abstracts streaming chunk distribution (sequential or parallel worker pool).
@@ -31,6 +32,7 @@ type FileHandler struct {
 	reconstructor    *chunks.FileReconstructor
 	repo             database.Repository
 	defaultChunkSize int64
+	deletionWorker   *workers.DeletionWorker
 }
 
 // NewFileHandler constructs a new FileHandler.
@@ -50,7 +52,13 @@ func NewFileHandler(
 		reconstructor:    reconstructor,
 		repo:             repo,
 		defaultChunkSize: defaultChunkSize,
+		deletionWorker:   workers.NewDeletionWorker(mgr, repo, 6),
 	}
+}
+
+// SetDeletionWorker sets a custom DeletionWorker on FileHandler.
+func (h *FileHandler) SetDeletionWorker(w *workers.DeletionWorker) {
+	h.deletionWorker = w
 }
 
 // Upload handles POST /api/files/upload supporting both multipart/form-data and raw streams.
@@ -305,6 +313,11 @@ func (h *FileHandler) GetDetails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if file.Status == string(chunks.FileStatusDeleted) {
+		http.Error(w, "file not found", http.StatusNotFound)
+		return
+	}
+
 	userID := auth.GetEffectiveUserID(r)
 	if userID == "" {
 		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
@@ -362,6 +375,11 @@ func (h *FileHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if file.Status == string(chunks.FileStatusDeleted) {
+		http.Error(w, "file not found", http.StatusNotFound)
+		return
+	}
+
 	userID := auth.GetEffectiveUserID(r)
 	if userID == "" {
 		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
@@ -375,12 +393,13 @@ func (h *FileHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"id":           file.ID,
-		"filename":     file.Filename,
-		"size":         file.Size,
-		"status":       file.Status,
-		"total_chunks": file.TotalChunks,
-		"updated_at":   file.UpdatedAt,
+		"id":            file.ID,
+		"filename":      file.Filename,
+		"size":          file.Size,
+		"status":        file.Status,
+		"error_message": file.ErrorMessage,
+		"total_chunks":  file.TotalChunks,
+		"updated_at":    file.UpdatedAt,
 	})
 }
 
@@ -415,6 +434,11 @@ func (h *FileHandler) Download(w http.ResponseWriter, r *http.Request) {
 	}
 	if file.UserID != "" && file.UserID != userID {
 		http.Error(w, "forbidden: access denied", http.StatusForbidden)
+		return
+	}
+
+	if file.Status == string(chunks.FileStatusDeleted) {
+		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
 
@@ -514,6 +538,11 @@ func (h *FileHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if file.Status == string(chunks.FileStatusDeleted) {
+		http.Error(w, "file not found", http.StatusNotFound)
+		return
+	}
+
 	userID := auth.GetEffectiveUserID(r)
 	if userID == "" {
 		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
@@ -524,34 +553,45 @@ func (h *FileHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Mark status as DELETING
+	worker := h.deletionWorker
+	if worker == nil {
+		worker = workers.NewDeletionWorker(h.storageManager, h.repo, 6)
+	}
+
+	// Mark status as DELETING immediately
 	_ = h.repo.Files().UpdateFileStatus(ctx, fileID, string(chunks.FileStatusDeleting))
 
-	// Retrieve chunks and delete each chunk from its storage node (primary + replicas)
-	chunkRecords, err := h.repo.Chunks().ListChunksByFile(ctx, fileID)
-	if err == nil {
-		for _, c := range chunkRecords {
-			_ = h.storageManager.DeleteChunk(ctx, c.StorageNodeID, c.ProviderObjectID)
-			for _, rep := range c.Replicas {
-				_ = h.storageManager.DeleteChunk(ctx, rep.StorageNodeID, rep.ProviderObjectID)
-			}
+	// Execute deletion via worker with a decoupled background context if client context terminates
+	delCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	done := make(chan error, 1)
+	go func() {
+		defer cancel()
+		done <- worker.DeleteFile(delCtx, fileID)
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			http.Error(w, fmt.Sprintf("failed deleting file: %v", err), http.StatusInternalServerError)
+			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":   "DELETED",
+			"id":       fileID,
+			"filename": file.Filename,
+		})
+	case <-time.After(5 * time.Second):
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":   "DELETING",
+			"id":       fileID,
+			"filename": file.Filename,
+			"message":  "File deletion is running asynchronously in background",
+		})
 	}
-
-	// Remove records from database
-	_ = h.repo.Chunks().DeleteChunksByFile(ctx, fileID)
-	if err := h.repo.Files().DeleteFile(ctx, fileID); err != nil {
-		http.Error(w, fmt.Sprintf("failed deleting file record: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"status":   "DELETED",
-		"id":       fileID,
-		"filename": file.Filename,
-	})
 }
 
 func sanitizeID(name string) string {

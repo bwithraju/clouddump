@@ -543,10 +543,18 @@ func TestAPI_Integration_FileDelete(t *testing.T) {
 		t.Fatalf("expected 200/204 on delete, got: %d", delRec.Code)
 	}
 
-	// Verify file is gone from repository
-	_, err = env.repo.Files().GetFile(context.Background(), fileResp.ID)
-	if err == nil {
-		t.Fatalf("expected file to be deleted from database, but it was found")
+	// Verify file is marked DELETED and returns 404 from API
+	delCheckReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/files/%s", fileResp.ID), nil)
+	delCheckReq.AddCookie(cookie)
+	delCheckRec := httptest.NewRecorder()
+	env.router.ServeHTTP(delCheckRec, delCheckReq)
+	if delCheckRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 when querying deleted file, got: %d", delCheckRec.Code)
+	}
+
+	fRecord, err := env.repo.Files().GetFile(context.Background(), fileResp.ID)
+	if err == nil && fRecord.Status != "DELETED" {
+		t.Fatalf("expected file status to be DELETED, got: %s", fRecord.Status)
 	}
 
 	// Verify physical chunk files were deleted from storage nodes

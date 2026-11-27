@@ -330,19 +330,34 @@ function FileManagerContent() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      <Badge
-                        variant={
-                          file.status === "COMPLETED"
-                            ? "success"
-                            : file.status === "UPLOADING"
-                            ? "warning"
-                            : file.status === "DEGRADED"
-                            ? "warning"
-                            : "destructive"
-                        }
-                      >
-                        {file.status}
-                      </Badge>
+                      {file.status === "DELETING" ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200">
+                          <Loader2 className="h-3 w-3 animate-spin text-amber-600 shrink-0" />
+                          <span>Deleting...</span>
+                        </span>
+                      ) : file.status === "DELETION_FAILED" ? (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 border border-rose-200 cursor-help"
+                          title={file.error_message || "Deletion failed on one or more storage nodes"}
+                        >
+                          <AlertCircle className="h-3 w-3 text-rose-600 shrink-0" />
+                          <span>Deletion Failed</span>
+                        </span>
+                      ) : (
+                        <Badge
+                          variant={
+                            file.status === "COMPLETED"
+                              ? "success"
+                              : file.status === "UPLOADING"
+                              ? "warning"
+                              : file.status === "DEGRADED"
+                              ? "warning"
+                              : "destructive"
+                          }
+                        >
+                          {file.status}
+                        </Badge>
+                      )}
                       <span className="text-xs text-gray-400 font-mono">
                         {file.total_chunks} {file.total_chunks === 1 ? "chunk" : "chunks"}
                       </span>
@@ -357,9 +372,9 @@ function FileManagerContent() {
                         variant="ghost"
                         size="icon"
                         onClick={() => handleDownload(file.id, file.filename)}
-                        disabled={downloadState?.status === "downloading" && downloadState.fileId === file.id}
-                        title="Download file"
-                        className="h-8 w-8 text-gray-500 hover:text-slate-900"
+                        disabled={file.status === "DELETING" || (downloadState?.status === "downloading" && downloadState.fileId === file.id)}
+                        title={file.status === "DELETING" ? "File is being deleted" : "Download file"}
+                        className="h-8 w-8 text-gray-500 hover:text-slate-900 disabled:opacity-40"
                       >
                         {downloadState?.status === "downloading" && downloadState.fileId === file.id ? (
                           <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
@@ -376,12 +391,22 @@ function FileManagerContent() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        disabled={deletingId === file.id}
+                        disabled={deletingId === file.id || file.status === "DELETING"}
                         onClick={() => handleDelete(file.id, file.filename)}
-                        className="h-8 w-8 text-gray-400 hover:text-rose-600 hover:bg-rose-50"
-                        title="Delete file"
+                        className={`h-8 w-8 ${
+                          file.status === "DELETION_FAILED"
+                            ? "text-rose-600 hover:bg-rose-100 bg-rose-50"
+                            : "text-gray-400 hover:text-rose-600 hover:bg-rose-50"
+                        }`}
+                        title={
+                          file.status === "DELETION_FAILED"
+                            ? "Retry deletion"
+                            : file.status === "DELETING"
+                            ? "Deletion in progress..."
+                            : "Delete file"
+                        }
                       >
-                        {deletingId === file.id ? (
+                        {deletingId === file.id || file.status === "DELETING" ? (
                           <Loader2 className="h-4 w-4 animate-spin text-rose-600" />
                         ) : (
                           <Trash2 className="h-4 w-4" />
@@ -406,17 +431,32 @@ function FileManagerContent() {
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gray-50 border border-gray-100">
                   {getFileIcon(file.filename)}
                 </div>
-                <Badge
-                  variant={
-                    file.status === "COMPLETED"
-                      ? "success"
-                      : file.status === "UPLOADING"
-                      ? "warning"
-                      : "destructive"
-                  }
-                >
-                  {file.status}
-                </Badge>
+                {file.status === "DELETING" ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 border border-amber-200">
+                    <Loader2 className="h-2.5 w-2.5 animate-spin text-amber-600 shrink-0" />
+                    <span>Deleting</span>
+                  </span>
+                ) : file.status === "DELETION_FAILED" ? (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 border border-rose-200"
+                    title={file.error_message || "Deletion failed"}
+                  >
+                    <AlertCircle className="h-2.5 w-2.5 text-rose-600 shrink-0" />
+                    <span>Failed</span>
+                  </span>
+                ) : (
+                  <Badge
+                    variant={
+                      file.status === "COMPLETED"
+                        ? "success"
+                        : file.status === "UPLOADING"
+                        ? "warning"
+                        : "destructive"
+                    }
+                  >
+                    {file.status}
+                  </Badge>
+                )}
               </div>
               <div>
                 <Link
@@ -436,18 +476,36 @@ function FileManagerContent() {
                   <Button
                     variant="ghost"
                     size="icon"
+                    disabled={file.status === "DELETING"}
                     onClick={() => handleDownload(file.id, file.filename)}
-                    className="h-7 w-7 text-gray-500 hover:text-slate-900"
+                    title={file.status === "DELETING" ? "File is being deleted" : "Download file"}
+                    className="h-7 w-7 text-gray-500 hover:text-slate-900 disabled:opacity-40"
                   >
                     <Download className="h-3.5 w-3.5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="icon"
+                    disabled={deletingId === file.id || file.status === "DELETING"}
                     onClick={() => handleDelete(file.id, file.filename)}
-                    className="h-7 w-7 text-gray-400 hover:text-rose-600 hover:bg-rose-50"
+                    className={`h-7 w-7 ${
+                      file.status === "DELETION_FAILED"
+                        ? "text-rose-600 bg-rose-50 hover:bg-rose-100"
+                        : "text-gray-400 hover:text-rose-600 hover:bg-rose-50"
+                    }`}
+                    title={
+                      file.status === "DELETION_FAILED"
+                        ? "Retry deletion"
+                        : file.status === "DELETING"
+                        ? "Deleting..."
+                        : "Delete file"
+                    }
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    {deletingId === file.id || file.status === "DELETING" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-600" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" />
+                    )}
                   </Button>
                 </div>
               </div>

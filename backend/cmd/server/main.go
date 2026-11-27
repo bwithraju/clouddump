@@ -258,8 +258,15 @@ func main() {
 	jobsHandler := api.NewJobsHandler(jobQueue)
 	systemHandler := api.NewSystemHandler(time.Now().UTC(), mgr, repo, uploadManager, jobQueue)
 
+	// 6b. Initialize Deletion Worker & Stuck-Job Sweeper (Finishes/fails deletions > 1 hour)
+	deletionWorker := workers.NewDeletionWorker(mgr, repo, 6)
+	stuckSweeper := workers.NewStuckDeletionSweeper(deletionWorker, repo, 1*time.Minute, 1*time.Hour)
+	stuckSweeper.Start(context.Background())
+	defer stuckSweeper.Stop()
+
 	// 7. Construct Handlers and Router
 	fileHandler := api.NewFileHandler(mgr, parallelUploader, fileReconstructor, repo, chunks.DefaultChunkSize)
+	fileHandler.SetDeletionWorker(deletionWorker)
 	nodesHandler := api.NewNodesHandler(mgr, repo)
 	uploadsHandler := api.NewUploadsHandler(uploadManager)
 
