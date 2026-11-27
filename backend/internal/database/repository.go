@@ -393,7 +393,12 @@ func (r *postgresFileRepo) ListStuckDeletingFiles(ctx context.Context, olderThan
 }
 
 func (r *postgresFileRepo) UpdateFileStatus(ctx context.Context, id string, status string) error {
-	query := `UPDATE files SET status = $1, error_message = CASE WHEN $1 = 'DELETED' THEN '' ELSE error_message END, updated_at = $2 WHERE id = $3`
+	var query string
+	if status == "DELETED" {
+		query = `UPDATE files SET status = $1, error_message = '', updated_at = $2 WHERE id = $3`
+	} else {
+		query = `UPDATE files SET status = $1, updated_at = $2 WHERE id = $3`
+	}
 	_, err := r.db.ExecContext(ctx, query, status, time.Now().UTC(), id)
 	return err
 }
