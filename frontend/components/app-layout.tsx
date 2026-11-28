@@ -24,8 +24,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const isPublicDoc =
     pathname === "/privacy" ||
     pathname === "/terms" ||
+    pathname === "/status" ||
     (pathname?.startsWith("/privacy/") ?? false) ||
-    (pathname?.startsWith("/terms/") ?? false);
+    (pathname?.startsWith("/terms/") ?? false) ||
+    (pathname?.startsWith("/status/") ?? false);
 
   const isPublicRoute = isMarketingOrAuth || isPublicDoc;
 
