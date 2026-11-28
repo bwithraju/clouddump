@@ -37,10 +37,11 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           {/* Brand Logo */}
           <Link href="/" className="flex items-center gap-2.5 group">
-            <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 shadow-sm transition-transform group-hover:scale-105">
-              <span className="absolute -top-1 -right-1 h-3 w-3 rounded-sm bg-purple-500 opacity-90" />
-              <div className="h-3 w-3 rounded-xs bg-white" />
-            </div>
+            <img
+              src="/logo-mark.png"
+              alt="CloudDump"
+              className="h-8 w-8 object-contain transition-transform group-hover:scale-105"
+            />
             <span className="text-lg font-bold tracking-tight text-slate-900">
               CloudDump
             </span>
@@ -683,10 +684,11 @@ export default function LandingPage() {
             {/* Brand */}
             <div className="space-y-2">
               <Link href="/" className="flex items-center gap-2.5">
-                <div className="relative flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 shadow-sm">
-                  <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-sm bg-purple-500 opacity-90" />
-                  <div className="h-2.5 w-2.5 rounded-xs bg-white" />
-                </div>
+                <img
+                  src="/logo-mark.png"
+                  alt="CloudDump"
+                  className="h-7 w-7 object-contain"
+                />
                 <span className="text-base font-bold tracking-tight text-slate-900">
                   CloudDump
                 </span>

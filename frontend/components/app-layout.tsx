@@ -58,10 +58,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         {/* Minimal Public Navigation Header */}
         <header className="sticky top-0 z-20 flex h-16 w-full items-center justify-between border-b border-gray-200/80 bg-white/95 px-4 sm:px-8 backdrop-blur-xs">
           <Link href="/" className="flex items-center gap-2.5 group">
-            <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 shadow-sm transition-transform group-hover:scale-105">
-              <span className="absolute -top-1 -right-1 h-3 w-3 rounded-sm bg-purple-500 opacity-90" />
-              <div className="h-3 w-3 rounded-xs bg-white" />
-            </div>
+            <img
+              src="/logo-mark.png"
+              alt="CloudDump"
+              className="h-8 w-8 object-contain transition-transform group-hover:scale-105"
+            />
             <span className="text-lg font-bold tracking-tight text-slate-900">
               CloudDump
             </span>
@@ -106,10 +107,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     return (
       <div className="min-h-screen bg-[#f8f9fb] flex flex-col items-center justify-center p-4">
         <div className="flex flex-col items-center gap-4 text-center">
-          <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-600 shadow-md animate-pulse">
-            <span className="absolute -top-1 -right-1 h-4 w-4 rounded-md bg-purple-500 opacity-90" />
-            <div className="h-4 w-4 rounded-xs bg-white" />
-          </div>
+          <img
+            src="/logo-mark.png"
+            alt="CloudDump"
+            className="h-12 w-12 object-contain animate-pulse"
+          />
           <div className="space-y-1">
             <p className="text-sm font-semibold text-slate-800">Verifying session...</p>
             <p className="text-xs text-slate-500">Connecting to CloudDump security perimeter</p>

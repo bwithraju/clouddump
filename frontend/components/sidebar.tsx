@@ -62,11 +62,11 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
         {/* Brand / Logo Header */}
         <div className="flex items-center justify-between px-2">
           <Link href="/dashboard" className="flex items-center gap-2.5 group">
-            {/* BacCloud-style dual square brand mark */}
-            <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 shadow-sm transition-transform group-hover:scale-105">
-              <span className="absolute -top-1 -right-1 h-3 w-3 rounded-sm bg-purple-500 opacity-90" />
-              <div className="h-3 w-3 rounded-xs bg-white" />
-            </div>
+            <img
+              src="/logo-mark.png"
+              alt="CloudDump"
+              className="h-8 w-8 object-contain transition-transform group-hover:scale-105"
+            />
             <span className="text-lg font-bold tracking-tight text-slate-900">
               CloudDump
             </span>

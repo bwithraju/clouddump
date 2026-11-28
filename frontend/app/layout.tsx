@@ -7,6 +7,13 @@ export const metadata: Metadata = {
   title: "CloudDump | Distributed Cloud Storage",
   description:
     "A distributed storage pool combining heterogeneous storage nodes into one logical drive.",
+  icons: {
+    icon: [
+      { url: "/icon.png", type: "image/png" },
+      { url: "/favicon.ico", sizes: "any" },
+    ],
+    apple: "/apple-icon.png",
+  },
 };
 
 export default function RootLayout({
