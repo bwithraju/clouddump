@@ -63,8 +63,10 @@ function FileManagerContent() {
     setTimeout(() => setSuccessMsg(null), 3500);
   };
 
+  const isPoolConfirmed = !poolLoading && Boolean(poolStats);
   const onlineNodes = poolStats?.online_nodes ?? 0;
-  const hasOnlineNodes = !poolLoading && onlineNodes > 0;
+  const hasOnlineNodes = isPoolConfirmed && onlineNodes > 0;
+  const hasConfirmedZeroNodes = isPoolConfirmed && onlineNodes === 0;
   const [searchQuery, setSearchQuery] = React.useState(initialQuery);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
@@ -134,14 +136,19 @@ function FileManagerContent() {
             Refresh
           </Button>
           <Link
-            href={hasOnlineNodes ? "/upload" : "/nodes"}
+            href={!isPoolConfirmed || hasOnlineNodes ? "/upload" : "/nodes"}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold shadow-xs transition-colors whitespace-nowrap shrink-0 ${
-              hasOnlineNodes
+              !isPoolConfirmed || hasOnlineNodes
                 ? "bg-slate-900 text-white hover:bg-slate-800"
                 : "bg-indigo-600 text-white hover:bg-indigo-700"
             }`}
           >
-            {hasOnlineNodes ? (
+            {!isPoolConfirmed ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                Upload file
+              </>
+            ) : hasOnlineNodes ? (
               <>
                 <UploadCloud className="h-4 w-4 shrink-0" />
                 Upload file
@@ -157,7 +164,7 @@ function FileManagerContent() {
       </div>
 
       {/* Storage Node Restriction Warning Banner */}
-      {!hasOnlineNodes && !poolLoading && (
+      {hasConfirmedZeroNodes && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-900 shadow-xs">
           <div className="flex items-center gap-2.5">
             <CloudOff className="h-5 w-5 text-amber-600 shrink-0" />
@@ -260,14 +267,14 @@ function FileManagerContent() {
           </p>
           {!searchQuery && (
             <Link
-              href={hasOnlineNodes ? "/upload" : "/nodes"}
+              href={!isPoolConfirmed || hasOnlineNodes ? "/upload" : "/nodes"}
               className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold shadow-xs transition-colors whitespace-nowrap ${
-                hasOnlineNodes
+                !isPoolConfirmed || hasOnlineNodes
                   ? "bg-slate-900 text-white hover:bg-slate-800"
                   : "bg-indigo-600 text-white hover:bg-indigo-700"
               }`}
             >
-              {hasOnlineNodes ? (
+              {!isPoolConfirmed || hasOnlineNodes ? (
                 <>
                   <UploadCloud className="h-4 w-4 shrink-0" />
                   Upload Now
@@ -286,38 +293,39 @@ function FileManagerContent() {
           <Table>
             <TableHeader>
               <TableRow className="border-b border-gray-100 bg-gray-50/50">
-                <TableHead>File name</TableHead>
-                <TableHead>Date uploaded</TableHead>
-                <TableHead>Status & Chunks</TableHead>
-                <TableHead>File size</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                <TableHead className="px-3">File name</TableHead>
+                <TableHead className="px-3 hidden md:table-cell whitespace-nowrap">Date uploaded</TableHead>
+                <TableHead className="px-3 whitespace-nowrap">Status & Chunks</TableHead>
+                <TableHead className="px-3 whitespace-nowrap">File size</TableHead>
+                <TableHead className="px-3 text-right sticky right-0 z-10 bg-gray-50/95 backdrop-blur-xs shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.08)]">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filteredFiles.map((file) => (
                 <TableRow key={file.id} className="hover:bg-gray-50/60 transition-colors">
-                  <TableCell>
-                    <div className="flex items-center gap-3">
+                  <TableCell className="px-3 max-w-[200px] sm:max-w-[260px] xl:max-w-[340px]">
+                    <div className="flex items-center gap-3 min-w-0">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gray-50 border border-gray-100">
                         {getFileIcon(file.filename)}
                       </div>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <Link
                           href={`/files/${file.id}`}
                           className="font-medium text-slate-900 hover:text-indigo-600 hover:underline truncate block text-sm"
+                          title={file.filename}
                         >
                           {file.filename}
                         </Link>
-                        <span className="text-[11px] text-gray-400 font-mono">
+                        <span className="text-[11px] text-gray-400 font-mono truncate block" title={file.id}>
                           {file.id}
                         </span>
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell className="text-xs text-gray-500">
+                  <TableCell className="px-3 text-xs text-gray-500 hidden md:table-cell whitespace-nowrap">
                     {formatDate(file.created_at)}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="px-3 whitespace-nowrap">
                     <div className="flex items-center gap-2">
                       {file.status === "DELETING" ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200">
@@ -350,12 +358,34 @@ function FileManagerContent() {
                       <span className="text-xs text-gray-400 font-mono">
                         {file.total_chunks} {file.total_chunks === 1 ? "chunk" : "chunks"}
                       </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
+                          file.replication_status === "REPLICATED"
+                            ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                            : file.replication_status === "PARTIAL"
+                            ? "bg-amber-50 text-amber-700 border-amber-200"
+                            : "bg-gray-50 text-gray-500 border-gray-200"
+                        }`}
+                        title={
+                          file.replication_status === "REPLICATED"
+                            ? `${file.replica_count} replica chunk(s) stored across secondary nodes`
+                            : file.replication_status === "PARTIAL"
+                            ? "Some chunks have replicas; others are single-copy"
+                            : "No replicas — stored on a single node"
+                        }
+                      >
+                        {file.replication_status === "REPLICATED"
+                          ? "Replicated"
+                          : file.replication_status === "PARTIAL"
+                          ? "Partial replicas"
+                          : "No replicas"}
+                      </span>
                     </div>
                   </TableCell>
-                  <TableCell className="text-xs font-medium text-slate-700">
+                  <TableCell className="px-3 text-xs font-medium text-slate-700 whitespace-nowrap">
                     {formatBytes(file.size)}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="px-3 text-right sticky right-0 z-10 bg-white/95 backdrop-blur-xs shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.08)]">
                     <div className="flex items-center justify-end gap-1">
                       <Button
                         variant="ghost"

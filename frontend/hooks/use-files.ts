@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { fetchFiles, fetchFileDetails, deleteFile, FileRecord, FileDetailsResponse } from "@/lib/api";
+import { fetchFiles, fetchFileDetails, deleteFile, FileRecord, FileDetailsResponse, ApiError } from "@/lib/api";
 
 export function useFiles() {
   return useQuery<FileRecord[], Error>({
@@ -16,7 +16,13 @@ export function useFileDetails(id: string) {
     queryKey: ["file", id],
     queryFn: () => fetchFileDetails(id),
     enabled: Boolean(id),
-    refetchInterval: 5000,
+    refetchInterval: (query) => (query.state.error ? false : 5000),
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        return false;
+      }
+      return failureCount < 1;
+    },
   });
 }
 

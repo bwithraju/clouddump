@@ -30,12 +30,16 @@ interface SidebarProps {
 export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
   const { user, isAuthenticated, logout } = useAuth();
-  const { data: stats } = usePoolStats();
+  const { data: stats, isLoading: statsLoading } = usePoolStats();
   const [authModalOpen, setAuthModalOpen] = React.useState(false);
 
-  const totalCapacity = stats?.total_capacity || 0;
-  const usedCapacity = stats?.used_capacity || 0;
-  const usedPercent = totalCapacity > 0 ? Math.min(100, Math.round((usedCapacity / totalCapacity) * 100)) : 0;
+  const driveLimit = stats?.drive_limit_bytes ?? stats?.total_capacity ?? 0;
+  const poolUsed = stats?.pool_used_bytes ?? 0;
+  const personalUsed = stats?.personal_drive_bytes ?? 0;
+  const accountUsed = stats?.drive_total_used_bytes ?? stats?.used_capacity ?? 0;
+  const nodeCount = stats?.node_count ?? 0;
+  const poolPct = driveLimit > 0 ? Math.min(100, Math.round((poolUsed / driveLimit) * 100)) : 0;
+  const accountPct = driveLimit > 0 ? Math.min(100, Math.round((accountUsed / driveLimit) * 100)) : 0;
 
   const navItems = [
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -183,23 +187,49 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
             </Link>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between text-xs">
-              <span className="font-semibold text-slate-900">
-                {formatBytes(usedCapacity)}
-              </span>
-              <span className="text-gray-400 text-[11px]">
-                of {formatBytes(totalCapacity)}
-              </span>
-            </div>
+          <div className="space-y-2">
+            {statsLoading && !stats ? (
+              <div className="space-y-1.5 animate-pulse">
+                <div className="h-3 w-28 rounded bg-gray-200" />
+                <div className="h-2 w-full rounded-full bg-gray-100" />
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-indigo-700 font-medium">Pool</span>
+                    <span className="font-mono font-semibold text-slate-900">{formatBytes(poolUsed)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-teal-700 font-medium">Personal Drive</span>
+                    <span className="font-mono font-semibold text-slate-900">{formatBytes(personalUsed)}</span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-gray-100 pt-1">
+                    <span className="text-gray-500">Account Total</span>
+                    <span className="font-mono text-gray-700">
+                      {formatBytes(accountUsed)} / {formatBytes(driveLimit)}
+                    </span>
+                  </div>
+                </div>
 
-            {/* Segmented mini progress bar */}
-            <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100 flex">
-              <div
-                style={{ width: `${usedPercent}%` }}
-                className="h-full bg-indigo-600 transition-all duration-300"
-              />
-            </div>
+                {/* Dual-segment mini progress bar (Pool indigo + Account slate) */}
+                <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100 flex">
+                  <div
+                    style={{ width: `${poolPct}%` }}
+                    className="h-full bg-indigo-600 transition-all duration-300"
+                    title={`Pool: ${formatBytes(poolUsed)}`}
+                  />
+                  <div
+                    style={{ width: `${Math.max(0, accountPct - poolPct)}%` }}
+                    className="h-full bg-teal-500/70 transition-all duration-300"
+                    title={`Personal & Google Account: ${formatBytes(Math.max(0, accountUsed - poolUsed))}`}
+                  />
+                </div>
+                <div className="text-[10px] text-gray-400">
+                  {nodeCount <= 1 ? "Single Drive quota" : `Pooled across ${nodeCount} drives`}
+                </div>
+              </>
+            )}
           </div>
 
           <Link

@@ -284,6 +284,34 @@ func (h *FileHandler) List(w http.ResponseWriter, r *http.Request) {
 		fileList = []*database.FileRecord{}
 	}
 
+	// Populate honest per-file replication status from stored chunk replicas
+	if h.repo != nil && h.repo.Chunks() != nil {
+		for _, f := range fileList {
+			chkList, err := h.repo.Chunks().ListChunksByFile(r.Context(), f.ID)
+			if err != nil || len(chkList) == 0 {
+				f.ReplicationStatus = "NONE"
+				f.ReplicaCount = 0
+				continue
+			}
+			replicatedChunks := 0
+			totalReplicas := 0
+			for _, c := range chkList {
+				if len(c.Replicas) > 0 {
+					replicatedChunks++
+					totalReplicas += len(c.Replicas)
+				}
+			}
+			f.ReplicaCount = totalReplicas
+			if totalReplicas == 0 {
+				f.ReplicationStatus = "NONE"
+			} else if replicatedChunks < len(chkList) {
+				f.ReplicationStatus = "PARTIAL"
+			} else {
+				f.ReplicationStatus = "REPLICATED"
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(fileList)

@@ -19,6 +19,38 @@ export function StorageBreakdownCards({
 }: StorageBreakdownCardsProps) {
   const [showFiles, setShowFiles] = React.useState(showFileBreakdownDefault);
 
+  if (isLoading || !stats) {
+    return (
+      <div className="space-y-3" aria-busy="true" aria-label="Loading storage usage">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {[0, 1].map((idx) => (
+            <div
+              key={idx}
+              className="rounded-xl border border-gray-200/80 bg-white p-5 shadow-xs space-y-4 animate-pulse"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-9 w-9 rounded-xl bg-gray-100" />
+                  <div className="space-y-1.5">
+                    <div className="h-3 w-28 rounded bg-gray-200" />
+                    <div className="h-2.5 w-44 rounded bg-gray-100" />
+                  </div>
+                </div>
+                <div className="h-5 w-20 rounded-full bg-gray-100" />
+              </div>
+              <div className="h-7 w-40 rounded bg-gray-200" />
+              <div className="h-2.5 w-full rounded-full bg-gray-100" />
+              <div className="h-14 w-full rounded-lg bg-gray-50" />
+            </div>
+          ))}
+        </div>
+        <div className="rounded-xl border border-gray-200/80 bg-gray-50/80 px-4 py-2.5 text-xs text-gray-500 animate-pulse">
+          Loading CloudDump Pool &amp; Personal Google Drive storage telemetry…
+        </div>
+      </div>
+    );
+  }
+
   const driveLimit = stats?.drive_limit_bytes ?? stats?.total_capacity ?? 0;
   const poolUsed = stats?.pool_used_bytes ?? 0;
   const poolPct =
@@ -74,7 +106,11 @@ export function StorageBreakdownCards({
                 {isLoading ? "…" : formatBytes(poolUsed)}
               </span>
               <span className="text-xs text-gray-500">
-                of {formatBytes(driveLimit)} pooled capacity
+                {nodes.length === 0
+                  ? "No drives connected"
+                  : nodes.length === 1
+                  ? `of ${formatBytes(driveLimit)} single Drive quota`
+                  : `of ${formatBytes(driveLimit)} pooled capacity (${nodes.length} drives)`}
               </span>
             </div>
             <span className="text-xs font-medium text-gray-500">

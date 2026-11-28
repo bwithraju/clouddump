@@ -89,6 +89,7 @@ export default function DashboardPage() {
   const usedCapacity = stats?.used_capacity || activity?.pool_stats?.used_capacity || 0;
   const freeCapacity = stats?.available_capacity || activity?.pool_stats?.available_capacity || Math.max(0, totalCapacity - usedCapacity);
   const usedPercent = totalCapacity > 0 ? Math.min(100, Math.round((usedCapacity / totalCapacity) * 100)) : 0;
+  const isStatsConfirmed = !statsLoading && Boolean(stats || activity?.pool_stats);
   const nodeCount = stats?.node_count || activity?.pool_stats?.node_count || 0;
   const onlineNodes = stats?.online_nodes || activity?.pool_stats?.online_nodes || 0;
   const offlineNodes = stats?.offline_nodes || activity?.pool_stats?.offline_nodes || 0;
@@ -176,11 +177,22 @@ export default function DashboardPage() {
             Refresh
           </Button>
           <Link
-            href={onlineNodes > 0 ? "/upload" : "/nodes"}
+            href={!isStatsConfirmed || onlineNodes > 0 ? "/upload" : "/nodes"}
             className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            title={onlineNodes > 0 ? "Upload file" : "Connect at least one Google Drive account first to upload files"}
+            title={
+              !isStatsConfirmed
+                ? "Checking storage nodes…"
+                : onlineNodes > 0
+                ? "Upload file"
+                : "Connect at least one Google Drive account first to upload files"
+            }
           >
-            {onlineNodes > 0 ? (
+            {!isStatsConfirmed ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                <span>Upload file</span>
+              </>
+            ) : onlineNodes > 0 ? (
               <>
                 <UploadCloud className="h-4 w-4 shrink-0" />
                 <span>Upload file</span>
@@ -202,17 +214,32 @@ export default function DashboardPage() {
             !
           </div>
           <div>
-            {onlineNodes === 0 ? (
+            {!isStatsConfirmed ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                <span>Checking connected Google Drive nodes and pool health…</span>
+              </span>
+            ) : onlineNodes === 0 ? (
               <span>
                 Attention: <strong className="font-semibold">No storage nodes connected</strong>. Connect at least one Google Drive account in Storage Nodes before uploading files.
               </span>
             ) : offlineNodes > 0 ? (
               <span>
-                Attention: <strong className="font-semibold">{offlineNodes} storage {offlineNodes === 1 ? "node is" : "nodes are"} offline</strong>. Replication failover is active.
+                Attention: <strong className="font-semibold">{offlineNodes} storage {offlineNodes === 1 ? "node is" : "nodes are"} offline</strong>.{" "}
+                {onlineNodes >= 2
+                  ? "Multi-node failover is active."
+                  : "Only 1 node online — connect another node for replication."}
+              </span>
+            ) : onlineNodes === 1 ? (
+              <span>
+                <strong className="font-semibold">Single node — no replication yet.</strong> Connect another Google Drive node for redundant chunk replication.
               </span>
             ) : (
               <span>
-                All <strong className="font-semibold">{onlineNodes} storage nodes</strong> are healthy and online. Distributed chunk replication is active.
+                All <strong className="font-semibold">{onlineNodes} storage nodes</strong> are healthy and online.{" "}
+                {files?.some((f) => (f.replica_count ?? 0) > 0)
+                  ? "Distributed chunk replication is active."
+                  : "Multi-node chunk replication is ready for new uploads."}
               </span>
             )}
           </div>
@@ -221,12 +248,12 @@ export default function DashboardPage() {
           href="/nodes"
           className="text-indigo-700 hover:text-indigo-900 font-semibold underline underline-offset-2 shrink-0 text-xs"
         >
-          {onlineNodes === 0 ? "Connect storage node →" : "View storage nodes →"}
+          {isStatsConfirmed && onlineNodes === 0 ? "Connect storage node →" : "View storage nodes →"}
         </Link>
       </div>
 
       {/* 3. Separated Pool Usage & Personal Drive Usage */}
-      <StorageBreakdownCards stats={stats || activity?.pool_stats} isLoading={statsLoading} />
+      <StorageBreakdownCards stats={stats} isLoading={statsLoading} />
 
       {/* 4. "Quick access" Section (User-Pinned Files Only) */}
       <div className="space-y-3">
@@ -350,7 +377,20 @@ export default function DashboardPage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {(() => {
+          {!isStatsConfirmed ? (
+            [0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs space-y-4 animate-pulse"
+              >
+                <div className="h-10 w-10 rounded-xl bg-gray-100" />
+                <div className="space-y-1.5">
+                  <div className="h-3.5 w-32 rounded bg-gray-200" />
+                  <div className="h-2.5 w-24 rounded bg-gray-100" />
+                </div>
+              </div>
+            ))
+          ) : (() => {
             const rawNodes = stats?.nodes || [];
             const cards = [];
 
@@ -573,11 +613,11 @@ export default function DashboardPage() {
                       className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 h-3.5 w-3.5"
                     />
                   </TableHead>
-                  <TableHead>File name</TableHead>
-                  <TableHead>Date uploaded</TableHead>
-                  <TableHead>Status & Chunks</TableHead>
-                  <TableHead>File size</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
+                  <TableHead className="px-3">File name</TableHead>
+                  <TableHead className="px-3 hidden md:table-cell whitespace-nowrap">Date uploaded</TableHead>
+                  <TableHead className="px-3 whitespace-nowrap">Status & Chunks</TableHead>
+                  <TableHead className="px-3 whitespace-nowrap">File size</TableHead>
+                  <TableHead className="px-3 text-right sticky right-0 z-10 bg-gray-50/95 backdrop-blur-xs shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.08)]">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -593,28 +633,29 @@ export default function DashboardPage() {
                           className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 h-3.5 w-3.5"
                         />
                       </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-3">
+                      <TableCell className="px-3 max-w-[180px] sm:max-w-[240px] lg:max-w-[300px]">
+                        <div className="flex items-center gap-3 min-w-0">
                           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gray-50 border border-gray-100">
                             {getFileIcon(file.filename)}
                           </div>
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <Link
                               href={`/files/${file.id}`}
                               className="font-medium text-slate-900 hover:text-indigo-600 hover:underline truncate block text-sm"
+                              title={file.filename}
                             >
                               {file.filename}
                             </Link>
-                            <span className="text-[11px] text-gray-400 font-mono">
+                            <span className="text-[11px] text-gray-400 font-mono truncate block" title={file.id}>
                               {file.id.slice(0, 16)}...
                             </span>
                           </div>
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs text-gray-500">
+                      <TableCell className="px-3 text-xs text-gray-500 hidden md:table-cell whitespace-nowrap">
                         {formatDate(file.created_at)}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="px-3 whitespace-nowrap">
                         <div className="flex items-center gap-2">
                           <Badge
                             variant={
@@ -632,12 +673,34 @@ export default function DashboardPage() {
                           <span className="text-xs text-gray-400 font-mono">
                             {file.total_chunks} {file.total_chunks === 1 ? "chunk" : "chunks"}
                           </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
+                              file.replication_status === "REPLICATED"
+                                ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                : file.replication_status === "PARTIAL"
+                                ? "bg-amber-50 text-amber-700 border-amber-200"
+                                : "bg-gray-50 text-gray-500 border-gray-200"
+                            }`}
+                            title={
+                              file.replication_status === "REPLICATED"
+                                ? `${file.replica_count} replica chunk(s) stored across secondary nodes`
+                                : file.replication_status === "PARTIAL"
+                                ? "Some chunks have replicas; others are single-copy"
+                                : "No replicas — stored on a single node"
+                            }
+                          >
+                            {file.replication_status === "REPLICATED"
+                              ? "Replicated"
+                              : file.replication_status === "PARTIAL"
+                              ? "Partial replicas"
+                              : "No replicas"}
+                          </span>
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs font-medium text-slate-700">
+                      <TableCell className="px-3 text-xs font-medium text-slate-700 whitespace-nowrap">
                         {formatBytes(file.size)}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="px-3 text-right sticky right-0 z-10 bg-white/95 backdrop-blur-xs shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.08)]">
                         <div className="flex items-center justify-end gap-1">
                           <DownloadButton file={file} compact />
                           <Link

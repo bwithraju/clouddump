@@ -31,6 +31,8 @@ export interface FileRecord {
   total_chunks: number;
   status: "UPLOADING" | "COMPLETED" | "FAILED" | "DEGRADED" | "DELETING" | "DELETION_FAILED" | "DELETED" | string;
   error_message?: string;
+  replica_count?: number;
+  replication_status?: "NONE" | "PARTIAL" | "REPLICATED" | string;
   created_at: string;
   updated_at: string;
 }
@@ -533,15 +535,38 @@ export async function fetchFiles(): Promise<FileRecord[]> {
   return res.json();
 }
 
-export async function fetchFileDetails(id: string): Promise<FileDetailsResponse> {
-  const res = await fetch(`${API_BASE_URL}/files/${encodeURIComponent(id)}`, {
-    headers: getAuthHeaders(),
-    credentials: "include",
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to load file details: HTTP ${res.status}`);
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
   }
-  return res.json();
+}
+
+export async function fetchFileDetails(id: string): Promise<FileDetailsResponse> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/files/${encodeURIComponent(id)}`, {
+      headers: getAuthHeaders(),
+      credentials: "include",
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const msg = res.status === 404 ? "File not found" : `Failed to load file details: HTTP ${res.status}`;
+      throw new ApiError(msg, res.status);
+    }
+    return res.json();
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      throw new ApiError("Request timed out while loading file details (12s)", 408);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 export async function deleteFile(id: string): Promise<void> {

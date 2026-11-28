@@ -75,12 +75,14 @@ function formatETA(seconds: number): string {
 export default function UploadPage() {
   const queryClient = useQueryClient();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { data: poolStats, isLoading: poolLoading } = usePoolStats();
+  const { data: poolStats, isLoading: poolLoading, isError: poolError, refetch: refetchPool } = usePoolStats();
   const [authModalOpen, setAuthModalOpen] = React.useState(false);
 
+  const isPoolConfirmed = !poolLoading && Boolean(poolStats);
   const onlineNodes = poolStats?.online_nodes ?? 0;
   const nodeCount = poolStats?.node_count ?? 0;
-  const hasConnectedDrives = !poolLoading && onlineNodes > 0;
+  const hasConnectedDrives = isPoolConfirmed && onlineNodes > 0;
+  const hasConfirmedZeroNodes = isPoolConfirmed && onlineNodes === 0;
 
   const [dragActive, setDragActive] = React.useState(false);
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
@@ -587,8 +589,8 @@ export default function UploadPage() {
         </p>
       </div>
 
-      {/* Zero Storage Nodes Connected Restriction Banner */}
-      {!poolLoading && !hasConnectedDrives && (
+      {/* Zero Storage Nodes Connected Restriction Banner (only after confirmed response) */}
+      {hasConfirmedZeroNodes && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-xs text-amber-950">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
@@ -792,8 +794,39 @@ export default function UploadPage() {
           </div>
         ) : (
           <>
-            {/* Locked Dropzone when no storage nodes are connected */}
-            {!selectedFile && !hasConnectedDrives && (
+            {/* Loading State while verifying connected storage nodes */}
+            {!selectedFile && (poolLoading || (!poolStats && !poolError)) && (
+              <div className="relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50/50 p-12 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-indigo-600 border border-gray-200 shadow-2xs mb-3">
+                  <Loader2 className="h-6 w-6 animate-spin" />
+                </div>
+                <div className="text-sm font-semibold text-slate-800 mb-1">
+                  Checking connected storage nodes…
+                </div>
+                <p className="text-xs text-gray-500 max-w-sm leading-relaxed">
+                  Verifying your active Google Drive pool capacity before preparing uploads.
+                </p>
+              </div>
+            )}
+
+            {/* Error State if node check failed */}
+            {!selectedFile && poolError && !poolStats && (
+              <div className="relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-rose-200 bg-rose-50/40 p-12 text-center">
+                <AlertCircle className="h-8 w-8 text-rose-500 mb-3" />
+                <div className="text-sm font-bold text-slate-800 mb-1">
+                  Unable to verify storage nodes
+                </div>
+                <p className="text-xs text-gray-500 max-w-sm leading-relaxed mb-4">
+                  Could not reach the backend to check connected Google Drive nodes.
+                </p>
+                <Button variant="outline" size="sm" onClick={() => refetchPool()} className="text-xs">
+                  Retry
+                </Button>
+              </div>
+            )}
+
+            {/* Locked Dropzone when confirmed 0 online storage nodes */}
+            {!selectedFile && hasConfirmedZeroNodes && (
               <div className="relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50/70 p-12 text-center">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-gray-400 border border-gray-200 shadow-2xs mb-3">
                   <CloudOff className="h-6 w-6 text-amber-500" />

@@ -40,9 +40,11 @@ type FileRecord struct {
 	TotalChunks  int       `json:"total_chunks" db:"total_chunks"`
 	Status       string    `json:"status" db:"status"`
 	Checksum     string    `json:"checksum,omitempty" db:"checksum"`
-	ErrorMessage string    `json:"error_message,omitempty" db:"error_message"`
-	CreatedAt    time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at" db:"updated_at"`
+	ErrorMessage      string    `json:"error_message,omitempty" db:"error_message"`
+	ReplicaCount      int       `json:"replica_count" db:"-"`
+	ReplicationStatus string    `json:"replication_status,omitempty" db:"-"`
+	CreatedAt         time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // UploadSessionRecord represents a persistent upload session in PostgreSQL.

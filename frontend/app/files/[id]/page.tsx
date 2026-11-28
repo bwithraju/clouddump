@@ -30,10 +30,22 @@ export default function FileDetailsPage() {
   const router = useRouter();
   const fileId = Array.isArray(params.id) ? params.id[0] : params.id;
 
-  const { data, isLoading, isError } = useFileDetails(fileId as string);
+  const { data, isLoading, isError, error, refetch, isFetching } = useFileDetails(fileId as string);
   const deleteMutation = useDeleteFile();
   const [isDeleting, setIsDeleting] = React.useState(false);
   const [copiedHash, setCopiedHash] = React.useState<string | null>(null);
+  const [loadingSeconds, setLoadingSeconds] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!isLoading) {
+      setLoadingSeconds(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setLoadingSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isLoading]);
 
   const file = data?.file;
   const chunks = data?.chunks || [];
@@ -62,27 +74,69 @@ export default function FileDetailsPage() {
   };
 
   if (isLoading) {
+    const loadPct = Math.min(92, 15 + loadingSeconds * 8);
     return (
-      <div className="py-24 text-center text-xs text-gray-400">
-        Loading file metadata and chunk distribution...
+      <div className="rounded-xl border border-gray-200/80 bg-white p-14 text-center space-y-4 shadow-xs max-w-lg mx-auto my-8">
+        <Loader2 className="mx-auto h-8 w-8 animate-spin text-indigo-600" />
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Loading file metadata and chunk distribution…
+          </h2>
+          <p className="text-xs text-gray-500">
+            {loadingSeconds >= 3
+              ? `Still fetching chunk map (${loadingSeconds}s elapsed) — large files may take a few seconds.`
+              : "Querying distributed chunk table and node locations…"}
+          </p>
+        </div>
+        <div className="w-full max-w-xs mx-auto space-y-1">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-50">
+            <div
+              style={{ width: `${loadPct}%` }}
+              className="h-full rounded-full bg-indigo-600 transition-all duration-500"
+            />
+          </div>
+          <div className="text-[11px] font-mono text-gray-400">
+            {loadingSeconds > 0 ? `${loadingSeconds}s / 12s timeout` : "Connecting…"}
+          </div>
+        </div>
       </div>
     );
   }
 
   if (isError || !file) {
+    const errStatus = (error as { status?: number } | null)?.status;
+    const isNotFound = !isError || errStatus === 404;
+
     return (
       <div className="rounded-xl border border-gray-200/80 bg-white p-16 text-center space-y-4 shadow-xs">
         <AlertCircle className="mx-auto h-10 w-10 text-rose-500" />
-        <h2 className="text-base font-semibold text-slate-900">File Not Found</h2>
+        <h2 className="text-base font-semibold text-slate-900">
+          {isNotFound ? "File Not Found" : "Unable to Load File Details"}
+        </h2>
         <p className="text-xs text-gray-500 max-w-sm mx-auto">
-          The requested file could not be found or has been permanently removed from the storage pool.
+          {isNotFound
+            ? "The requested file could not be found or has been permanently removed from the storage pool."
+            : error?.message || "A network or timeout error occurred while loading file metadata."}
         </p>
-        <Link
-          href="/files"
-          className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-gray-50 transition-colors"
-        >
-          Back to File Manager
-        </Link>
+        <div className="flex items-center justify-center gap-2.5 pt-1">
+          <Link
+            href="/files"
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-gray-50 transition-colors"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to File Manager
+          </Link>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="h-8 px-3 text-xs flex items-center gap-1.5"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+            Retry
+          </Button>
+        </div>
       </div>
     );
   }
