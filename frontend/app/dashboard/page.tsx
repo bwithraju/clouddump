@@ -60,6 +60,7 @@ export default function DashboardPage() {
 
   // View state: List vs Grid
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [opFilter, setOpFilter] = useState<"ALL" | "UPLOADS" | "DELETIONS">("ALL");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectedFileIds, setSelectedFileIds] = useState<Record<string, boolean>>({});
   const [undoToast, setUndoToast] = useState<{ fileId: string; filename: string } | null>(null);
@@ -791,39 +792,103 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
         {/* Recent Operations */}
         <div className="rounded-xl border border-gray-200/80 bg-white p-5 shadow-xs space-y-3">
-          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Recent Operations</h3>
-              <p className="text-xs text-gray-500">Chunk distribution and system background tasks</p>
+              <p className="text-xs text-gray-500">Chunk distribution, deletions, and background tasks</p>
             </div>
-            <span className="text-xs font-mono text-gray-400">{recentOps.length} logged</span>
-          </div>
-
-          {activityLoading ? (
-            <div className="py-6 text-center text-xs text-gray-400">Loading operations...</div>
-          ) : recentOps.length === 0 ? (
-            <div className="py-6 text-center text-xs text-gray-400">No recent operations recorded.</div>
-          ) : (
-            <div className="divide-y divide-gray-100 max-h-60 overflow-y-auto pr-1 text-xs">
-              {recentOps.slice(0, 6).map((op) => (
-                <div key={op.id} className="py-2.5 flex items-center justify-between">
-                  <div className="min-w-0 pr-3">
-                    <div className="font-medium text-slate-800 truncate flex items-center gap-1.5">
-                      <span className="font-mono text-[10px] text-indigo-600 font-semibold uppercase">[{op.type}]</span>
-                      <span className="truncate">{op.entity}</span>
-                    </div>
-                    <div className="text-[11px] text-gray-400 truncate">{op.details}</div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <Badge variant={op.status === "SUCCESS" ? "success" : "warning"} className="text-[10px]">
-                      {op.status}
-                    </Badge>
-                    <div className="text-[10px] text-gray-400 font-mono mt-0.5">{formatDate(op.timestamp)}</div>
-                  </div>
-                </div>
+            <div className="flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-[11px]">
+              {(
+                [
+                  { id: "ALL", label: "All", count: recentOps.length },
+                  {
+                    id: "UPLOADS",
+                    label: "Uploads",
+                    count: recentOps.filter((op) => op.type === "UPLOAD").length,
+                  },
+                  {
+                    id: "DELETIONS",
+                    label: "Deletions",
+                    count: recentOps.filter((op) => op.type.includes("DELETE")).length,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setOpFilter(tab.id)}
+                  className={`rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
+                    opFilter === tab.id
+                      ? "bg-white text-slate-900 shadow-2xs font-semibold"
+                      : "text-gray-500 hover:text-slate-900"
+                  }`}
+                >
+                  {`${tab.label} (${tab.count})`}
+                </button>
               ))}
             </div>
-          )}
+          </div>
+
+          {(() => {
+            const filteredOps =
+              opFilter === "UPLOADS"
+                ? recentOps.filter((op) => op.type === "UPLOAD")
+                : opFilter === "DELETIONS"
+                ? recentOps.filter((op) => op.type.includes("DELETE"))
+                : recentOps;
+
+            if (activityLoading) {
+              return <div className="py-6 text-center text-xs text-gray-400">Loading operations...</div>;
+            }
+            if (filteredOps.length === 0) {
+              return (
+                <div className="py-6 text-center text-xs text-gray-400">
+                  {opFilter === "DELETIONS"
+                    ? "No deletions yet"
+                    : opFilter === "UPLOADS"
+                    ? "No uploads yet"
+                    : "No recent operations recorded."}
+                </div>
+              );
+            }
+
+            return (
+              <div className="divide-y divide-gray-100 max-h-60 overflow-y-auto pr-1 text-xs">
+                {filteredOps.slice(0, 8).map((op) => (
+                  <div key={op.id} className="py-2.5 flex items-center justify-between">
+                    <div className="min-w-0 pr-3">
+                      <div className="font-medium text-slate-800 truncate flex items-center gap-1.5">
+                        <span
+                          className={`font-mono text-[10px] font-semibold uppercase ${
+                            op.type.includes("DELETE") ? "text-rose-600" : "text-indigo-600"
+                          }`}
+                        >
+                          [{op.type}]
+                        </span>
+                        <span className="truncate">{op.entity}</span>
+                      </div>
+                      <div className="text-[11px] text-gray-400 truncate">{op.details}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <Badge
+                        variant={
+                          op.status === "SUCCESS"
+                            ? "success"
+                            : op.status === "FAILED"
+                            ? "destructive"
+                            : "warning"
+                        }
+                        className="text-[10px]"
+                      >
+                        {op.status}
+                      </Badge>
+                      <div className="text-[10px] text-gray-400 font-mono mt-0.5">{formatDate(op.timestamp)}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Diagnostics & Node Health Status */}
