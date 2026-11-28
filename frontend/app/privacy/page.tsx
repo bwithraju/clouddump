@@ -204,7 +204,7 @@ export default function PrivacyPolicyPage() {
           </p>
           <div className="space-y-2.5 text-xs sm:text-sm text-slate-600">
             <p className="leading-relaxed">
-              <strong className="text-slate-900">Chunking & Striping:</strong> Files are sliced into uniform chunk segments (default 256 MB or configured chunk size). Rather than storing the entire file on a single drive, chunks are striped across multiple connected storage nodes.
+              <strong className="text-slate-900">Chunking &amp; Striping:</strong> Files are sliced into uniform chunk segments (default 2 MB or configured chunk size). Rather than storing the entire file on a single drive, chunks are striped across multiple connected storage nodes.
             </p>
             <p className="leading-relaxed">
               <strong className="text-slate-900">No Complete File Exposure:</strong> No single connected storage provider (e.g. Google Drive, AWS, or local target) possesses your complete file. Each provider only stores isolated, numbered binary chunk fragments.

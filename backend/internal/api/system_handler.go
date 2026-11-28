@@ -137,6 +137,45 @@ func (h *SystemHandler) GetActivity(w http.ResponseWriter, r *http.Request) {
 						Severity:  "HIGH",
 						Timestamp: f.UpdatedAt.Format(time.RFC3339),
 					})
+				case "DELETING":
+					recentOps = append(recentOps, SystemOperation{
+						ID:        fmt.Sprintf("delete_%s", f.ID),
+						Type:      "DELETE",
+						Entity:    f.Filename,
+						Status:    "RUNNING",
+						Details:   fmt.Sprintf("Purging %d chunks (%d bytes) across storage nodes", f.TotalChunks, f.Size),
+						Timestamp: f.UpdatedAt.Format(time.RFC3339),
+					})
+				case "DELETE_FAILED":
+					reason := f.ErrorMessage
+					if reason == "" {
+						reason = "One or more remote chunks could not be purged from Google Drive"
+					}
+					recentOps = append(recentOps, SystemOperation{
+						ID:        fmt.Sprintf("delete_%s_failed", f.ID),
+						Type:      "DELETE",
+						Entity:    f.Filename,
+						Status:    "FAILED",
+						Details:   reason,
+						Timestamp: f.UpdatedAt.Format(time.RFC3339),
+					})
+					failedOps = append(failedOps, FailedOperation{
+						ID:        fmt.Sprintf("file_%s_delete_failed", f.ID),
+						Type:      "DELETE_FAILED",
+						Entity:    f.Filename,
+						Reason:    reason,
+						Severity:  "HIGH",
+						Timestamp: f.UpdatedAt.Format(time.RFC3339),
+					})
+				case "DELETED":
+					recentOps = append(recentOps, SystemOperation{
+						ID:        fmt.Sprintf("deleted_%s", f.ID),
+						Type:      "DELETE",
+						Entity:    f.Filename,
+						Status:    "SUCCESS",
+						Details:   fmt.Sprintf("Deleted %d bytes (%d chunks purged)", f.Size, f.TotalChunks),
+						Timestamp: f.UpdatedAt.Format(time.RFC3339),
+					})
 				case "FAILED":
 					failedFiles++
 					failedOps = append(failedOps, FailedOperation{

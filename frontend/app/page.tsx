@@ -183,6 +183,9 @@ export default function LandingPage() {
                 <span className="ml-2 text-xs font-semibold text-slate-500">
                   CloudDump Unified Pool Overview
                 </span>
+                <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                  Illustrative Demo · Sample Data
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200/60">
@@ -214,7 +217,7 @@ export default function LandingPage() {
                   <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">
                     Chunk Size
                   </div>
-                  <div className="text-lg font-bold text-slate-900">4 MB Chunks</div>
+                  <div className="text-lg font-bold text-slate-900">2 MB Chunks</div>
                   <div className="text-[10px] text-slate-400">Deterministic Partitioning</div>
                 </div>
                 <div className="rounded-xl border border-gray-100 bg-[#f8f9fb] p-3.5 space-y-1">
@@ -464,7 +467,7 @@ export default function LandingPage() {
                 2. Divide into Chunks
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                The file is sliced into deterministic 4 MB blocks. Every individual chunk is stamped with a cryptographic SHA-256 checksum for verification.
+                The file is sliced into deterministic 2 MB blocks. Every individual chunk is stamped with a cryptographic SHA-256 checksum for verification.
               </p>
             </div>
 

@@ -196,7 +196,7 @@ export default function TermsOfServicePage() {
               <li className="flex items-start gap-2">
                 <span className="h-1.5 w-1.5 rounded-full bg-indigo-600 mt-2 shrink-0" />
                 <span>
-                  <strong className="text-slate-900">Chunking & Striping:</strong> Uploaded files are partitioned into discrete binary chunks (default 256 MB or configured chunk size). Rather than storing an entire file in one location, chunks are striped across the available online storage nodes in the pool.
+                  <strong className="text-slate-900">Chunking &amp; Striping:</strong> Uploaded files are partitioned into discrete binary chunks (default 2 MB or configured chunk size). Rather than storing an entire file in one location, chunks are striped across the available online storage nodes in the pool.
                 </span>
               </li>
               <li className="flex items-start gap-2">

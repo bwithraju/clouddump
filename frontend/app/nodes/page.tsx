@@ -146,6 +146,11 @@ export default function StorageNodesPage() {
           <p className="text-xs text-gray-500 mt-1 max-w-2xl leading-relaxed">
             CloudDump uses Google Drive as its exclusive storage node architecture. Connect and manage multiple independent Google Drive accounts into a unified distributed storage pool.
           </p>
+          <p className="text-[11px] text-slate-600 mt-2 max-w-2xl rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 leading-relaxed">
+            <strong className="font-semibold text-slate-800">Two Google identities:</strong> Your{" "}
+            <strong className="font-semibold">CloudDump account</strong> (shown in the sidebar) identifies who owns this pool, while each{" "}
+            <strong className="font-semibold">Drive node account</strong> (shown on each card below) is the Google Drive email providing storage quota. They can be the same Google account or different accounts.
+          </p>
         </div>
         <div className="flex items-center gap-2.5 shrink-0">
           <Button
