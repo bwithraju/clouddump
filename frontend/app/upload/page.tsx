@@ -37,6 +37,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { usePoolStats } from "@/hooks/use-nodes";
+import { useFiles } from "@/hooks/use-files";
+import { useUploadSessions } from "@/hooks/use-system";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AuthModal } from "@/components/auth-modal";
@@ -76,6 +78,8 @@ export default function UploadPage() {
   const queryClient = useQueryClient();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { data: poolStats, isLoading: poolLoading, isError: poolError, refetch: refetchPool } = usePoolStats();
+  const { data: uploadSessions } = useUploadSessions();
+  const { data: recentFiles } = useFiles();
   const [authModalOpen, setAuthModalOpen] = React.useState(false);
 
   const isPoolConfirmed = !poolLoading && Boolean(poolStats);
@@ -83,6 +87,12 @@ export default function UploadPage() {
   const nodeCount = poolStats?.node_count ?? 0;
   const hasConnectedDrives = isPoolConfirmed && onlineNodes > 0;
   const hasConfirmedZeroNodes = isPoolConfirmed && onlineNodes === 0;
+  const freePoolBytes = poolStats?.drive_free_bytes ?? poolStats?.available_capacity ?? 0;
+  const onlineNodeList = React.useMemo(
+    () => (poolStats?.nodes || []).filter((n) => n.status === "ONLINE"),
+    [poolStats]
+  );
+  const [selectedDestNodeId, setSelectedDestNodeId] = React.useState<string>("auto");
 
   const [dragActive, setDragActive] = React.useState(false);
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
@@ -169,6 +179,13 @@ export default function UploadPage() {
   const handleSelectFile = (file: File) => {
     if (!hasConnectedDrives) {
       setErrorMsg("Upload restricted: Please connect at least one Google Drive account in Storage Nodes before uploading files.");
+      return;
+    }
+
+    if (freePoolBytes > 0 && file.size > freePoolBytes) {
+      setErrorMsg(
+        `File "${file.name}" (${formatBytes(file.size)}) exceeds remaining free Drive space (${formatBytes(freePoolBytes)}). Free up space or connect another Google Drive node.`
+      );
       return;
     }
 
@@ -849,6 +866,75 @@ export default function UploadPage() {
               </div>
             )}
 
+            {/* Upload Guardrails Summary Bar */}
+            {hasConnectedDrives && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-lg border border-gray-200/80 bg-gray-50/70 p-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Max File Size
+                  </div>
+                  <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                    Up to {formatBytes(freePoolBytes)}
+                  </div>
+                  <div className="text-[11px] text-gray-500">2 MB resumable chunks</div>
+                </div>
+
+                <div className="rounded-lg border border-gray-200/80 bg-gray-50/70 p-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Allowed File Types
+                  </div>
+                  <div className="font-semibold text-slate-900 mt-0.5">All file types</div>
+                  <div className="text-[11px] text-gray-500">Video, docs, archives, binary</div>
+                </div>
+
+                <div className="rounded-lg border border-gray-200/80 bg-gray-50/70 p-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Remaining Free Space
+                  </div>
+                  <div className="font-mono font-semibold text-emerald-700 mt-0.5">
+                    {formatBytes(freePoolBytes)}
+                  </div>
+                  <div className="text-[11px] text-gray-500">
+                    Across {onlineNodes} online {onlineNodes === 1 ? "node" : "nodes"}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-gray-200/80 bg-gray-50/70 p-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                    Destination Node
+                  </div>
+                  {onlineNodeList.length <= 1 ? (
+                    <>
+                      <div
+                        className="font-semibold text-slate-900 mt-0.5 truncate"
+                        title={onlineNodeList[0]?.account_email || onlineNodeList[0]?.name}
+                      >
+                        {onlineNodeList[0]?.account_email || onlineNodeList[0]?.name || "Drive Node"}
+                      </div>
+                      <div className="text-[11px] text-gray-500">Single active target</div>
+                    </>
+                  ) : (
+                    <>
+                      <select
+                        value={selectedDestNodeId}
+                        onChange={(e) => setSelectedDestNodeId(e.target.value)}
+                        className="mt-1 w-full rounded border border-gray-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                        aria-label="Destination storage node"
+                      >
+                        <option value="auto">Auto-balance ({onlineNodeList.length} nodes)</option>
+                        {onlineNodeList.map((n) => (
+                          <option key={n.id} value={n.id}>
+                            {n.account_email || n.name} ({formatBytes(n.drive_free_bytes ?? n.available_capacity)} free)
+                          </option>
+                        ))}
+                      </select>
+                      <div className="text-[10px] text-gray-500 mt-0.5">Capacity-aware placement</div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Active Dropzone when storage nodes are online */}
             {!selectedFile && hasConnectedDrives && (
               <div
@@ -1110,6 +1196,65 @@ export default function UploadPage() {
           </>
         )}
       </div>
+
+      {/* Recent Uploads & Active Queue */}
+      {((uploadSessions && uploadSessions.length > 0) || (recentFiles && recentFiles.length > 0)) && (
+        <div className="rounded-xl border border-gray-200/80 bg-white p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Recent Uploads &amp; Queue</h2>
+              <p className="text-xs text-gray-500">Active resumable sessions and recently completed files</p>
+            </div>
+            <Link href="/files" className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
+              View all in My Files →
+            </Link>
+          </div>
+
+          <div className="divide-y divide-gray-100">
+            {(uploadSessions || [])
+              .filter((s) => s.status !== "COMPLETED")
+              .slice(0, 3)
+              .map((s) => (
+                <div key={s.upload_id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 truncate">{s.filename}</div>
+                    <div className="text-[11px] text-gray-500 font-mono">
+                      {formatBytes(s.total_size)} · {s.completed_count}/{s.total_chunks} chunks ({Math.round(s.progress_percent)}%)
+                    </div>
+                  </div>
+                  <Badge variant={s.status === "FAILED" ? "destructive" : "warning"}>{s.status}</Badge>
+                </div>
+              ))}
+
+            {(recentFiles || []).slice(0, 5).map((f) => (
+              <div key={f.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                <div className="min-w-0">
+                  <Link
+                    href={`/files/${f.id}`}
+                    className="font-medium text-slate-900 hover:text-indigo-600 hover:underline truncate block"
+                  >
+                    {f.filename}
+                  </Link>
+                  <div className="text-[11px] text-gray-400 font-mono">
+                    {formatBytes(f.size)} · {f.total_chunks} {f.total_chunks === 1 ? "chunk" : "chunks"}
+                  </div>
+                </div>
+                <Badge
+                  variant={
+                    f.status === "COMPLETED"
+                      ? "success"
+                      : f.status === "UPLOADING"
+                      ? "warning"
+                      : "destructive"
+                  }
+                >
+                  {f.status}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <AuthModal
         isOpen={authModalOpen}
