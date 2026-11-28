@@ -43,7 +43,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatBytes, formatDate } from "@/lib/utils";
+import { formatBytes, formatCount, formatDate } from "@/lib/utils";
 import { deleteFile } from "@/lib/api";
 import { DownloadButton } from "@/components/download-button";
 import { StorageBreakdownCards } from "@/components/storage-breakdown";
@@ -236,7 +236,7 @@ export default function DashboardPage() {
               </span>
             ) : (
               <span>
-                All <strong className="font-semibold">{onlineNodes} storage nodes</strong> are healthy and online.{" "}
+                All <strong className="font-semibold">{formatCount(onlineNodes, "storage node", "storage nodes")}</strong> are healthy and online.{" "}
                 {files?.some((f) => (f.replica_count ?? 0) > 0)
                   ? "Distributed chunk replication is active."
                   : "Multi-node chunk replication is ready for new uploads."}

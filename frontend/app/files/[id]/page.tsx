@@ -22,7 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatBytes, formatDate } from "@/lib/utils";
+import { formatBytes, formatCount, formatDate, formatExactBytes } from "@/lib/utils";
 import { DownloadButton } from "@/components/download-button";
 
 export default function FileDetailsPage() {
@@ -269,7 +269,7 @@ export default function FileDetailsPage() {
         <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs space-y-1">
           <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">File Size</div>
           <div className="text-lg font-bold text-slate-900">{formatBytes(file.size)}</div>
-          <div className="text-xs text-gray-400">{file.size.toLocaleString()} bytes</div>
+          <div className="text-xs text-gray-400">{formatExactBytes(file.size)}</div>
         </div>
 
         <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs space-y-1">
@@ -283,7 +283,7 @@ export default function FileDetailsPage() {
         <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs space-y-1">
           <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Chunk Count</div>
           <div className="text-lg font-bold text-indigo-600">
-            {file.total_chunks} {file.total_chunks === 1 ? "Chunk" : "Chunks"}
+            {formatCount(file.total_chunks, "Chunk", "Chunks")}
           </div>
           <div className="text-xs text-gray-400">Target: {formatBytes(file.chunk_size)}</div>
         </div>

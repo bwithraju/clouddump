@@ -33,7 +33,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatBytes, formatDate } from "@/lib/utils";
+import { formatBytes, formatCount, formatDate } from "@/lib/utils";
 import { DownloadButton } from "@/components/download-button";
 
 function FileManagerContent() {
@@ -208,7 +208,7 @@ function FileManagerContent() {
 
         <div className="flex items-center gap-3">
           <span className="text-xs text-gray-500 font-medium">
-            {filteredFiles.length} of {files?.length || 0} files
+            {`${filteredFiles.length} of ${formatCount(files?.length || 0, "file", "files")}`}
           </span>
 
           <div className="flex rounded-lg border border-gray-200 bg-white p-0.5 shadow-xs text-xs">

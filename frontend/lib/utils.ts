@@ -14,6 +14,15 @@ export function formatBytes(bytes: number, decimals = 2): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
 }
 
+export function formatExactBytes(bytes: number): string {
+  return `${bytes.toLocaleString()} bytes`;
+}
+
+export function formatCount(count: number, singular: string, plural?: string): string {
+  const label = count === 1 ? singular : plural ?? `${singular}s`;
+  return `${count.toLocaleString()} ${label}`;
+}
+
 export function formatDate(dateStr: string): string {
   if (!dateStr) return "-";
   try {

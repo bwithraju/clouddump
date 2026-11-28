@@ -189,20 +189,21 @@ export function DownloadsPanel() {
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-medium text-slate-700">
-                        Assembling chunks {item.assembledChunks}/{item.totalChunks}
+                        {`Assembling chunks ${item.assembledChunks}/${item.totalChunks}`}
                       </span>
                       <span className="font-mono font-semibold text-indigo-600">
-                        {item.percent}%
+                        {`${item.percent}%`}
                       </span>
                     </div>
                     <Progress value={item.percent} className="h-1.5" />
                     <div className="flex items-center justify-between text-[11px] text-gray-500 font-mono">
                       <span>
-                        {formatBytes(item.loadedBytes)} /{" "}
-                        {item.totalBytes > 0 ? formatBytes(item.totalBytes) : "…"}
+                        {`${formatBytes(item.loadedBytes)} / ${
+                          item.totalBytes > 0 ? formatBytes(item.totalBytes) : "…"
+                        }`}
                       </span>
                       <span>
-                        {formatSpeed(item.speedBps)} · ETA {formatEta(item.etaSeconds)}
+                        {`${formatSpeed(item.speedBps)} · ETA ${formatEta(item.etaSeconds)}`}
                       </span>
                     </div>
                   </div>

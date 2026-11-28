@@ -689,27 +689,35 @@ export async function downloadFileWithProgress(
     throw new Error("Unable to read download response stream");
   }
 
-  // Emit initial progress immediately once headers arrive
+  // Emit initial progress immediately once headers arrive using a 6-second sliding window
   const startTime = performance.now();
-  let lastSampleTime = startTime;
-  let lastSampleBytes = 0;
+  const speedWindowMs = 6000;
+  const samples: Array<{ time: number; bytes: number }> = [{ time: startTime, bytes: 0 }];
   let smoothedSpeed = 0;
+  let smoothedEta: number | null = null;
   let lastEmitTime = 0;
 
   const emitProgress = (force: boolean) => {
     if (!options.onProgress) return;
     const now = performance.now();
-    if (!force && now - lastEmitTime < 120) return;
+    if (!force && now - lastEmitTime < 150) return;
     lastEmitTime = now;
 
-    const dt = (now - lastSampleTime) / 1000;
-    if (dt >= 0.25) {
-      const instantSpeed = (loaded - lastSampleBytes) / dt;
-      smoothedSpeed = smoothedSpeed === 0 ? instantSpeed : smoothedSpeed * 0.65 + instantSpeed * 0.35;
-      lastSampleTime = now;
-      lastSampleBytes = loaded;
+    const lastSample = samples[samples.length - 1];
+    if (now - lastSample.time >= 350 || loaded > lastSample.bytes) {
+      samples.push({ time: now, bytes: loaded });
+      while (samples.length > 2 && now - samples[1].time > speedWindowMs) {
+        samples.shift();
+      }
+    }
+
+    const windowAnchor = samples[0];
+    const windowDt = (now - windowAnchor.time) / 1000;
+    if (windowDt >= 0.5 && loaded > windowAnchor.bytes) {
+      const rollingSpeed = (loaded - windowAnchor.bytes) / windowDt;
+      smoothedSpeed = smoothedSpeed === 0 ? rollingSpeed : smoothedSpeed * 0.7 + rollingSpeed * 0.3;
     } else if (smoothedSpeed === 0 && loaded > 0) {
-      const totalDt = Math.max(0.05, (now - startTime) / 1000);
+      const totalDt = Math.max(0.1, (now - startTime) / 1000);
       smoothedSpeed = loaded / totalDt;
     }
 
@@ -720,8 +728,13 @@ export async function downloadFileWithProgress(
         : totalChunks <= 1
         ? 1
         : Math.min(totalChunks, Math.floor(loaded / chunkSize) + 1);
-    const etaSeconds =
-      smoothedSpeed > 0 && total > loaded ? (total - loaded) / smoothedSpeed : null;
+
+    let etaSeconds: number | null = null;
+    if (smoothedSpeed > 0 && total > loaded) {
+      const rawEta = (total - loaded) / smoothedSpeed;
+      smoothedEta = smoothedEta === null ? rawEta : smoothedEta * 0.75 + rawEta * 0.25;
+      etaSeconds = smoothedEta;
+    }
 
     options.onProgress({
       loadedBytes: loaded,
