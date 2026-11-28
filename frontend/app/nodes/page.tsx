@@ -423,20 +423,20 @@ export default function StorageNodesPage() {
             <div className="text-xs text-gray-400">Live Drive API Telemetry</div>
           </div>
           <div className="rounded-xl border border-gray-200/80 bg-white shadow-xs overflow-hidden">
-            <Table>
+            <Table className="w-full">
               <TableHeader>
-                <TableRow className="border-b border-gray-100 bg-gray-50/60 text-xs">
-                  <TableHead className="px-3">Google Account</TableHead>
-                  <TableHead className="px-3 hidden xl:table-cell">Node ID</TableHead>
-                  <TableHead className="px-3 whitespace-nowrap">Status</TableHead>
-                  <TableHead className="px-3 whitespace-nowrap">Quota</TableHead>
-                  <TableHead className="px-3 whitespace-nowrap">Pool Chunks</TableHead>
-                  <TableHead className="px-3 whitespace-nowrap">Personal Drive</TableHead>
-                  <TableHead className="px-3 whitespace-nowrap">Account Used</TableHead>
-                  <TableHead className="px-3 whitespace-nowrap">Free</TableHead>
-                  <TableHead className="px-3 whitespace-nowrap">Chunks</TableHead>
-                  <TableHead className="px-3 whitespace-nowrap hidden md:table-cell">Last Verified</TableHead>
-                  <TableHead className="px-3 text-right sticky right-0 z-10 bg-gray-50/95 backdrop-blur-xs shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.08)]">Actions</TableHead>
+                <TableRow className="border-b border-gray-100 bg-gray-50/60 text-[11px]">
+                  <TableHead className="px-2">Google Account</TableHead>
+                  <TableHead className="px-2 hidden 2xl:table-cell">Node ID</TableHead>
+                  <TableHead className="px-2 whitespace-nowrap">Status</TableHead>
+                  <TableHead className="px-2 whitespace-nowrap hidden 2xl:table-cell">Quota</TableHead>
+                  <TableHead className="px-2 whitespace-nowrap">Pool</TableHead>
+                  <TableHead className="px-2 whitespace-nowrap">Personal</TableHead>
+                  <TableHead className="px-2 whitespace-nowrap hidden 2xl:table-cell">Account Used</TableHead>
+                  <TableHead className="px-2 whitespace-nowrap">Free</TableHead>
+                  <TableHead className="px-2 whitespace-nowrap">Chunks</TableHead>
+                  <TableHead className="px-2 whitespace-nowrap hidden lg:table-cell">Last Verified</TableHead>
+                  <TableHead className="px-2 text-right whitespace-nowrap">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -446,32 +446,32 @@ export default function StorageNodesPage() {
                   const email = node.account_email || (node.name.includes("@") ? node.name : node.name);
 
                   return (
-                    <TableRow key={node.id} className="hover:bg-gray-50/60 transition-colors text-xs">
-                      <TableCell className="px-3 font-semibold text-slate-900 max-w-[180px] lg:max-w-[220px]">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Cloud className="h-4 w-4 text-blue-500 shrink-0" />
+                    <TableRow key={node.id} className="hover:bg-gray-50/60 transition-colors text-[11px]">
+                      <TableCell className="px-2 font-semibold text-slate-900 max-w-[150px] xl:max-w-[190px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Cloud className="h-3.5 w-3.5 text-blue-500 shrink-0" />
                           <span className="truncate" title={email}>{email}</span>
                         </div>
                       </TableCell>
-                      <TableCell className="px-3 font-mono text-gray-500 text-[11px] hidden xl:table-cell max-w-[140px]">
+                      <TableCell className="px-2 font-mono text-gray-500 text-[10px] hidden 2xl:table-cell max-w-[140px]">
                         <span className="truncate block" title={node.id}>{node.id}</span>
                       </TableCell>
-                      <TableCell className="px-3 whitespace-nowrap">
+                      <TableCell className="px-2 whitespace-nowrap">
                         <Badge variant={isOnline ? "success" : "destructive"}>
                           {isOnline ? "ONLINE" : "OFFLINE"}
                         </Badge>
                       </TableCell>
-                      <TableCell className="px-3 font-mono text-slate-700 whitespace-nowrap">{formatBytes(node.drive_limit_bytes ?? node.total_capacity)}</TableCell>
-                      <TableCell className="px-3 font-mono text-indigo-600 whitespace-nowrap">{formatBytes(node.pool_used_bytes ?? 0)}</TableCell>
-                      <TableCell className="px-3 font-mono text-teal-700 whitespace-nowrap">{formatBytes(node.personal_used_bytes ?? 0)}</TableCell>
-                      <TableCell className="px-3 font-mono text-slate-600 whitespace-nowrap">{formatBytes(node.drive_used_bytes ?? node.used_capacity)}</TableCell>
-                      <TableCell className="px-3 font-mono text-emerald-600 whitespace-nowrap">{formatBytes(node.drive_free_bytes ?? node.available_capacity)}</TableCell>
-                      <TableCell className="px-3 font-semibold text-slate-900 whitespace-nowrap">{node.chunks_count ?? 0}</TableCell>
-                      <TableCell className="px-3 text-gray-400 whitespace-nowrap hidden md:table-cell">
+                      <TableCell className="px-2 font-mono text-slate-700 whitespace-nowrap hidden 2xl:table-cell">{formatBytes(node.drive_limit_bytes ?? node.total_capacity)}</TableCell>
+                      <TableCell className="px-2 font-mono text-indigo-600 whitespace-nowrap">{formatBytes(node.pool_used_bytes ?? 0)}</TableCell>
+                      <TableCell className="px-2 font-mono text-teal-700 whitespace-nowrap">{formatBytes(node.personal_used_bytes ?? 0)}</TableCell>
+                      <TableCell className="px-2 font-mono text-slate-600 whitespace-nowrap hidden 2xl:table-cell">{formatBytes(node.drive_used_bytes ?? node.used_capacity)}</TableCell>
+                      <TableCell className="px-2 font-mono text-emerald-600 whitespace-nowrap">{formatBytes(node.drive_free_bytes ?? node.available_capacity)}</TableCell>
+                      <TableCell className="px-2 font-semibold text-slate-900 whitespace-nowrap">{node.chunks_count ?? 0}</TableCell>
+                      <TableCell className="px-2 text-gray-400 whitespace-nowrap hidden lg:table-cell">
                         {node.last_health_check ? formatDate(node.last_health_check) : "Live"}
                       </TableCell>
-                      <TableCell className="px-3 text-right sticky right-0 z-10 bg-white/95 backdrop-blur-xs shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.08)]">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <TableCell className="px-2 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1">
                           <Button
                             variant="ghost"
                             size="sm"

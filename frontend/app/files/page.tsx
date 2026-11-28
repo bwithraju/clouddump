@@ -290,51 +290,51 @@ function FileManagerContent() {
         </div>
       ) : viewMode === "list" ? (
         <div className="rounded-xl border border-gray-200/80 bg-white shadow-xs overflow-hidden">
-          <Table>
+          <Table className="w-full">
             <TableHeader>
-              <TableRow className="border-b border-gray-100 bg-gray-50/50">
-                <TableHead className="px-3">File name</TableHead>
-                <TableHead className="px-3 hidden md:table-cell whitespace-nowrap">Date uploaded</TableHead>
-                <TableHead className="px-3 whitespace-nowrap">Status & Chunks</TableHead>
-                <TableHead className="px-3 whitespace-nowrap">File size</TableHead>
-                <TableHead className="px-3 text-right sticky right-0 z-10 bg-gray-50/95 backdrop-blur-xs shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.08)]">Actions</TableHead>
+              <TableRow className="border-b border-gray-100 bg-gray-50/50 text-[11px]">
+                <TableHead className="px-2.5">File name</TableHead>
+                <TableHead className="px-2.5 hidden 2xl:table-cell whitespace-nowrap">Date uploaded</TableHead>
+                <TableHead className="px-2.5 whitespace-nowrap">Status &amp; Chunks</TableHead>
+                <TableHead className="px-2.5 whitespace-nowrap">File size</TableHead>
+                <TableHead className="px-2.5 text-right whitespace-nowrap">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filteredFiles.map((file) => (
                 <TableRow key={file.id} className="hover:bg-gray-50/60 transition-colors">
-                  <TableCell className="px-3 max-w-[200px] sm:max-w-[260px] xl:max-w-[340px]">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gray-50 border border-gray-100">
+                  <TableCell className="px-2.5 max-w-[180px] sm:max-w-[220px] xl:max-w-[260px]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gray-50 border border-gray-100">
                         {getFileIcon(file.filename)}
                       </div>
                       <div className="min-w-0 flex-1">
                         <Link
                           href={`/files/${file.id}`}
-                          className="font-medium text-slate-900 hover:text-indigo-600 hover:underline truncate block text-sm"
+                          className="font-medium text-slate-900 hover:text-indigo-600 hover:underline truncate block text-xs sm:text-sm"
                           title={file.filename}
                         >
                           {file.filename}
                         </Link>
-                        <span className="text-[11px] text-gray-400 font-mono truncate block" title={file.id}>
+                        <span className="text-[10px] text-gray-400 font-mono truncate hidden xl:block" title={file.id}>
                           {file.id}
                         </span>
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell className="px-3 text-xs text-gray-500 hidden md:table-cell whitespace-nowrap">
+                  <TableCell className="px-2.5 text-xs text-gray-500 hidden 2xl:table-cell whitespace-nowrap">
                     {formatDate(file.created_at)}
                   </TableCell>
-                  <TableCell className="px-3 whitespace-nowrap">
-                    <div className="flex items-center gap-2">
+                  <TableCell className="px-2.5 whitespace-nowrap">
+                    <div className="flex items-center gap-1.5 flex-nowrap">
                       {file.status === "DELETING" ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200 shrink-0">
                           <Loader2 className="h-3 w-3 animate-spin text-amber-600 shrink-0" />
                           <span>Deleting...</span>
                         </span>
                       ) : file.status === "DELETION_FAILED" ? (
                         <span
-                          className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 border border-rose-200 cursor-help"
+                          className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 border border-rose-200 cursor-help shrink-0"
                           title={file.error_message || "Deletion failed on one or more storage nodes"}
                         >
                           <AlertCircle className="h-3 w-3 text-rose-600 shrink-0" />
@@ -351,15 +351,16 @@ function FileManagerContent() {
                               ? "warning"
                               : "destructive"
                           }
+                          className="shrink-0"
                         >
                           {file.status}
                         </Badge>
                       )}
-                      <span className="text-xs text-gray-400 font-mono">
-                        {file.total_chunks} {file.total_chunks === 1 ? "chunk" : "chunks"}
+                      <span className="text-xs text-gray-400 font-mono shrink-0">
+                        {`${file.total_chunks} ${file.total_chunks === 1 ? "chunk" : "chunks"}`}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium border whitespace-nowrap shrink-0 ${
                           file.replication_status === "REPLICATED"
                             ? "bg-indigo-50 text-indigo-700 border-indigo-200"
                             : file.replication_status === "PARTIAL"
@@ -377,15 +378,15 @@ function FileManagerContent() {
                         {file.replication_status === "REPLICATED"
                           ? "Replicated"
                           : file.replication_status === "PARTIAL"
-                          ? "Partial replicas"
+                          ? "Partial"
                           : "No replicas"}
                       </span>
                     </div>
                   </TableCell>
-                  <TableCell className="px-3 text-xs font-medium text-slate-700 whitespace-nowrap">
+                  <TableCell className="px-2.5 text-xs font-medium text-slate-700 whitespace-nowrap">
                     {formatBytes(file.size)}
                   </TableCell>
-                  <TableCell className="px-3 text-right sticky right-0 z-10 bg-white/95 backdrop-blur-xs shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.08)]">
+                  <TableCell className="px-2.5 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-1">
                       <Button
                         variant="ghost"
