@@ -8,6 +8,7 @@ export function usePoolStats() {
     queryKey: ["nodes-stats"],
     queryFn: fetchPoolStats,
     refetchInterval: 5000,
+    refetchOnMount: "always",
   });
 }
 
@@ -16,5 +17,6 @@ export function useNodes() {
     queryKey: ["nodes"],
     queryFn: fetchNodes,
     refetchInterval: 5000,
+    refetchOnMount: "always",
   });
 }

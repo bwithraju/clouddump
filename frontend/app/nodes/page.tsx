@@ -19,7 +19,7 @@ import {
   HardDrive,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { usePoolStats, useNodes } from "@/hooks/use-nodes";
+import { usePoolStats } from "@/hooks/use-nodes";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -37,7 +37,8 @@ import {
 export default function StorageNodesPage() {
   const queryClient = useQueryClient();
   const { data: stats, isLoading: statsLoading, refetch: refetchStats } = usePoolStats();
-  const { data: nodes, isLoading: nodesLoading, refetch: refetchNodes } = useNodes();
+  const nodes = stats?.nodes;
+  const nodesLoading = statsLoading || !stats;
 
   const [addNodeModalOpen, setAddNodeModalOpen] = React.useState(false);
   const [connecting, setConnecting] = React.useState(false);
@@ -123,7 +124,7 @@ export default function StorageNodesPage() {
   };
 
   const handleRefresh = async () => {
-    await Promise.all([refetchStats(), refetchNodes()]);
+    await refetchStats();
   };
 
   const totalCap = stats?.total_capacity || 0;

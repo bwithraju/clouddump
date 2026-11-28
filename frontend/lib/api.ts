@@ -485,6 +485,7 @@ export async function fetchPoolStats(): Promise<PoolStats> {
   const res = await fetch(`${API_BASE_URL}/nodes/stats`, {
     headers: getAuthHeaders(),
     credentials: "include",
+    cache: "no-store",
   });
   if (!res.ok) {
     throw new Error(`Failed to fetch storage pool stats: HTTP ${res.status}`);
@@ -496,6 +497,7 @@ export async function fetchNodes(): Promise<NodeStats[]> {
   const res = await fetch(`${API_BASE_URL}/nodes`, {
     headers: getAuthHeaders(),
     credentials: "include",
+    cache: "no-store",
   });
   if (!res.ok) {
     throw new Error(`Failed to fetch storage nodes: HTTP ${res.status}`);
