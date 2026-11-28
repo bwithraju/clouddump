@@ -72,6 +72,7 @@ export interface NodeStats {
   available_capacity: number;
   status: "ONLINE" | "OFFLINE" | "DEGRADED" | string;
   last_health_check: string;
+  created_at?: string;
   chunks_count?: number;
   pool_used_bytes?: number;
   drive_limit_bytes?: number;

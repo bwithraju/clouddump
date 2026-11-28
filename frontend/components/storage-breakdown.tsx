@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Layers, Cloud, AlertTriangle, ChevronDown, ChevronUp, Info } from "lucide-react";
 import { PoolStats } from "@/lib/api";
-import { formatBytes } from "@/lib/utils";
+import { formatBytes, sortNodesDeterministically } from "@/lib/utils";
 
 interface StorageBreakdownCardsProps {
   stats?: PoolStats | null;
@@ -63,7 +63,7 @@ export function StorageBreakdownCards({
   const orphanedCount = stats?.orphaned_chunks_count ?? 0;
   const orphanedBytes = stats?.orphaned_bytes ?? 0;
   const fileBreakdown = stats?.file_breakdown ?? [];
-  const nodes = stats?.nodes ?? [];
+  const nodes = sortNodesDeterministically(stats?.nodes ?? []);
 
   const personalBytes = stats?.personal_drive_bytes ?? 0;
   const trashBytes = stats?.drive_trash_bytes ?? 0;

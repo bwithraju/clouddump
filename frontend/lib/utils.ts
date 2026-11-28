@@ -23,6 +23,22 @@ export function formatCount(count: number, singular: string, plural?: string): s
   return `${count.toLocaleString()} ${label}`;
 }
 
+export function sortNodesDeterministically<T extends { id: string; created_at?: string }>(nodes: T[]): T[] {
+  return [...nodes].sort((a, b) => {
+    const tA = a.created_at ? Date.parse(a.created_at) : NaN;
+    const tB = b.created_at ? Date.parse(b.created_at) : NaN;
+    const validA = !Number.isNaN(tA);
+    const validB = !Number.isNaN(tB);
+    if (validA && validB && tA !== tB) {
+      return tA - tB;
+    }
+    if (validA !== validB) {
+      return validA ? -1 : 1;
+    }
+    return a.id.localeCompare(b.id);
+  });
+}
+
 export function formatDate(dateStr: string): string {
   if (!dateStr) return "-";
   try {

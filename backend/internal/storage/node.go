@@ -40,6 +40,7 @@ type NodeStats struct {
 	AvailableCapacity int64      `json:"available_capacity"`
 	Status            NodeStatus `json:"status"`
 	LastHealthCheck   time.Time  `json:"last_health_check"`
+	CreatedAt         time.Time  `json:"created_at,omitempty"`
 	ChunksCount       int64      `json:"chunks_count"`
 	PoolUsedBytes     int64      `json:"pool_used_bytes"`
 	DriveLimitBytes   int64      `json:"drive_limit_bytes"`
@@ -62,6 +63,7 @@ type StorageNode struct {
 	AvailableCapacity int64
 	Status            NodeStatus
 	LastHealthCheck   time.Time
+	CreatedAt         time.Time
 	ChunksCount       int64
 	mu                sync.RWMutex
 }
@@ -96,6 +98,7 @@ func NewStorageNode(id, name string, provider providers.StorageProvider) (*Stora
 		used = 0
 	}
 
+	now := time.Now().UTC()
 	return &StorageNode{
 		ID:                id,
 		Name:              name,
@@ -104,7 +107,8 @@ func NewStorageNode(id, name string, provider providers.StorageProvider) (*Stora
 		UsedCapacity:      used,
 		AvailableCapacity: avail,
 		Status:            NodeStatusOnline,
-		LastHealthCheck:   time.Now().UTC(),
+		LastHealthCheck:   now,
+		CreatedAt:         now,
 	}, nil
 }
 
@@ -262,6 +266,7 @@ func (n *StorageNode) GetStats() NodeStats {
 		AvailableCapacity: n.AvailableCapacity,
 		Status:            n.Status,
 		LastHealthCheck:   n.LastHealthCheck,
+		CreatedAt:         n.CreatedAt,
 		ChunksCount:       n.ChunksCount,
 	}
 }

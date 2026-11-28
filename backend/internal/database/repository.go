@@ -258,7 +258,7 @@ func (r *postgresNodeRepo) GetNode(ctx context.Context, id string) (*StorageNode
 func (r *postgresNodeRepo) ListNodesByUser(ctx context.Context, userID string) ([]*StorageNodeRecord, error) {
 	query := `
 		SELECT id, user_id, provider, name, COALESCE(account_email, ''), total_capacity, used_capacity, available_capacity, status, created_at, updated_at
-		FROM storage_nodes WHERE user_id = $1 ORDER BY created_at ASC
+		FROM storage_nodes WHERE user_id = $1 ORDER BY created_at ASC, id ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query, userID)
 	if err != nil {
@@ -280,7 +280,7 @@ func (r *postgresNodeRepo) ListNodesByUser(ctx context.Context, userID string) (
 func (r *postgresNodeRepo) ListAllNodes(ctx context.Context) ([]*StorageNodeRecord, error) {
 	query := `
 		SELECT id, user_id, provider, name, COALESCE(account_email, ''), total_capacity, used_capacity, available_capacity, status, created_at, updated_at
-		FROM storage_nodes ORDER BY created_at ASC
+		FROM storage_nodes ORDER BY created_at ASC, id ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
@@ -966,6 +966,12 @@ func (r *memNodeRepo) ListNodesByUser(ctx context.Context, userID string) ([]*St
 			list = append(list, n)
 		}
 	}
+	sort.Slice(list, func(i, j int) bool {
+		if !list[i].CreatedAt.Equal(list[j].CreatedAt) {
+			return list[i].CreatedAt.Before(list[j].CreatedAt)
+		}
+		return list[i].ID < list[j].ID
+	})
 	return list, nil
 }
 
@@ -976,6 +982,12 @@ func (r *memNodeRepo) ListAllNodes(ctx context.Context) ([]*StorageNodeRecord, e
 	for _, n := range r.repo.nodes {
 		list = append(list, n)
 	}
+	sort.Slice(list, func(i, j int) bool {
+		if !list[i].CreatedAt.Equal(list[j].CreatedAt) {
+			return list[i].CreatedAt.Before(list[j].CreatedAt)
+		}
+		return list[i].ID < list[j].ID
+	})
 	return list, nil
 }
 

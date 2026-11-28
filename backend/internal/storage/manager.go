@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"sync"
 	"time"
 
@@ -114,7 +115,7 @@ func (m *StorageManager) GetNode(nodeID string) (*StorageNode, error) {
 	return node, nil
 }
 
-// ListNodes returns a slice of all registered storage nodes.
+// ListNodes returns a deterministically ordered slice of all registered storage nodes.
 func (m *StorageManager) ListNodes() []*StorageNode {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -123,6 +124,18 @@ func (m *StorageManager) ListNodes() []*StorageNode {
 	for _, n := range m.nodes {
 		nodes = append(nodes, n)
 	}
+	sort.Slice(nodes, func(i, j int) bool {
+		if !nodes[i].CreatedAt.Equal(nodes[j].CreatedAt) {
+			if nodes[i].CreatedAt.IsZero() {
+				return false
+			}
+			if nodes[j].CreatedAt.IsZero() {
+				return true
+			}
+			return nodes[i].CreatedAt.Before(nodes[j].CreatedAt)
+		}
+		return nodes[i].ID < nodes[j].ID
+	})
 	return nodes
 }
 
@@ -160,6 +173,19 @@ func (m *StorageManager) GetPoolStatsForUser(ctx context.Context, userID string)
 			stats.OfflineNodes++
 		}
 	}
+
+	sort.Slice(stats.Nodes, func(i, j int) bool {
+		if !stats.Nodes[i].CreatedAt.Equal(stats.Nodes[j].CreatedAt) {
+			if stats.Nodes[i].CreatedAt.IsZero() {
+				return false
+			}
+			if stats.Nodes[j].CreatedAt.IsZero() {
+				return true
+			}
+			return stats.Nodes[i].CreatedAt.Before(stats.Nodes[j].CreatedAt)
+		}
+		return stats.Nodes[i].ID < stats.Nodes[j].ID
+	})
 
 	return stats
 }

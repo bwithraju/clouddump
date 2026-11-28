@@ -199,6 +199,9 @@ func main() {
 					if err == nil {
 						node.SetUserID(dbNode.UserID)
 						node.SetAccountEmail(dbNode.AccountEmail)
+						if !dbNode.CreatedAt.IsZero() {
+							node.CreatedAt = dbNode.CreatedAt
+						}
 						node.SetStatus(storage.NodeStatusOffline)
 						node.TotalCapacity = dbNode.TotalCapacity
 						node.UsedCapacity = dbNode.UsedCapacity
@@ -215,6 +218,9 @@ func main() {
 				}
 				node.SetUserID(dbNode.UserID)
 				node.SetAccountEmail(dbNode.AccountEmail)
+				if !dbNode.CreatedAt.IsZero() {
+					node.CreatedAt = dbNode.CreatedAt
+				}
 
 				// Probe fresh capacity
 				ctxProbe, cancelProbe := context.WithTimeout(context.Background(), 5*time.Second)

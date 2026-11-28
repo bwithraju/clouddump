@@ -24,7 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatBytes, formatDate } from "@/lib/utils";
+import { formatBytes, formatDate, sortNodesDeterministically } from "@/lib/utils";
 import { GDriveBrowserModal } from "@/components/gdrive-browser-modal";
 import { StorageBreakdownCards } from "@/components/storage-breakdown";
 import {
@@ -37,7 +37,10 @@ import {
 export default function StorageNodesPage() {
   const queryClient = useQueryClient();
   const { data: stats, isLoading: statsLoading, refetch: refetchStats } = usePoolStats();
-  const nodes = stats?.nodes;
+  const nodes = React.useMemo(
+    () => (stats?.nodes ? sortNodesDeterministically(stats.nodes) : undefined),
+    [stats?.nodes]
+  );
   const nodesLoading = statsLoading || !stats;
 
   const [addNodeModalOpen, setAddNodeModalOpen] = React.useState(false);

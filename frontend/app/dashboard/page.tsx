@@ -43,7 +43,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatBytes, formatCount, formatDate } from "@/lib/utils";
+import { formatBytes, formatCount, formatDate, sortNodesDeterministically } from "@/lib/utils";
 import { deleteFile } from "@/lib/api";
 import { DownloadButton } from "@/components/download-button";
 import { StorageBreakdownCards } from "@/components/storage-breakdown";
@@ -392,7 +392,7 @@ export default function DashboardPage() {
               </div>
             ))
           ) : (() => {
-            const rawNodes = stats?.nodes || [];
+            const rawNodes = sortNodesDeterministically(stats?.nodes || []);
             const cards = [];
 
             // 1. Add connected Google Drive nodes first
