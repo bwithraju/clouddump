@@ -24,7 +24,17 @@ type Repository interface {
 	Chunks() ChunkRepository
 	OAuthTokens() OAuthTokenRepository
 	UploadSessions() UploadSessionRepository
+	Sessions() SessionRepository
 	Ping(ctx context.Context) error
+}
+
+// SessionRepository interface for persistent user sessions.
+type SessionRepository interface {
+	CreateSession(ctx context.Context, session *SessionRecord) error
+	GetSession(ctx context.Context, token string) (*SessionRecord, error)
+	DeleteSession(ctx context.Context, token string) error
+	DeleteSessionsByUser(ctx context.Context, userID string) error
+	DeleteExpiredSessions(ctx context.Context) error
 }
 
 // UploadSessionRepository interface.
@@ -116,6 +126,10 @@ func (r *PostgresRepository) OAuthTokens() OAuthTokenRepository {
 
 func (r *PostgresRepository) UploadSessions() UploadSessionRepository {
 	return &postgresUploadSessionRepo{db: r.db}
+}
+
+func (r *PostgresRepository) Sessions() SessionRepository {
+	return &postgresSessionRepo{db: r.db}
 }
 
 func (r *PostgresRepository) Ping(ctx context.Context) error {
@@ -775,6 +789,7 @@ type MemoryRepository struct {
 	chunks         map[string]*ChunkRecord
 	oauthTokens    map[string]*OAuthTokenRecord
 	uploadSessions map[string]*UploadSessionRecord
+	sessions       map[string]*SessionRecord
 	mu             sync.RWMutex
 }
 
@@ -787,6 +802,7 @@ func NewMemoryRepository() *MemoryRepository {
 		chunks:         make(map[string]*ChunkRecord),
 		oauthTokens:    make(map[string]*OAuthTokenRecord),
 		uploadSessions: make(map[string]*UploadSessionRecord),
+		sessions:       make(map[string]*SessionRecord),
 	}
 }
 
@@ -812,6 +828,10 @@ func (m *MemoryRepository) OAuthTokens() OAuthTokenRepository {
 
 func (m *MemoryRepository) UploadSessions() UploadSessionRepository {
 	return &memUploadSessionRepo{repo: m}
+}
+
+func (m *MemoryRepository) Sessions() SessionRepository {
+	return &memSessionRepo{repo: m}
 }
 
 func (m *MemoryRepository) Ping(ctx context.Context) error {
@@ -1245,5 +1265,98 @@ func (r *memUploadSessionRepo) DeleteSession(ctx context.Context, id string) err
 	r.repo.mu.Lock()
 	defer r.repo.mu.Unlock()
 	delete(r.repo.uploadSessions, id)
+	return nil
+}
+
+type postgresSessionRepo struct{ db *sql.DB }
+
+func (r *postgresSessionRepo) CreateSession(ctx context.Context, s *SessionRecord) error {
+	query := `
+		INSERT INTO sessions (token, user_id, created_at, expires_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (token) DO UPDATE SET
+			user_id = EXCLUDED.user_id,
+			expires_at = EXCLUDED.expires_at
+	`
+	_, err := r.db.ExecContext(ctx, query, s.Token, s.UserID, s.CreatedAt, s.ExpiresAt)
+	return err
+}
+
+func (r *postgresSessionRepo) GetSession(ctx context.Context, token string) (*SessionRecord, error) {
+	query := `SELECT token, user_id, created_at, expires_at FROM sessions WHERE token = $1`
+	var s SessionRecord
+	err := r.db.QueryRowContext(ctx, query, token).Scan(&s.Token, &s.UserID, &s.CreatedAt, &s.ExpiresAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *postgresSessionRepo) DeleteSession(ctx context.Context, token string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM sessions WHERE token = $1`, token)
+	return err
+}
+
+func (r *postgresSessionRepo) DeleteSessionsByUser(ctx context.Context, userID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+	return err
+}
+
+func (r *postgresSessionRepo) DeleteExpiredSessions(ctx context.Context) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= $1`, time.Now().UTC())
+	return err
+}
+
+type memSessionRepo struct{ repo *MemoryRepository }
+
+func (r *memSessionRepo) CreateSession(ctx context.Context, s *SessionRecord) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	copy := *s
+	r.repo.sessions[s.Token] = &copy
+	return nil
+}
+
+func (r *memSessionRepo) GetSession(ctx context.Context, token string) (*SessionRecord, error) {
+	r.repo.mu.RLock()
+	defer r.repo.mu.RUnlock()
+	s, ok := r.repo.sessions[token]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	copy := *s
+	return &copy, nil
+}
+
+func (r *memSessionRepo) DeleteSession(ctx context.Context, token string) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	delete(r.repo.sessions, token)
+	return nil
+}
+
+func (r *memSessionRepo) DeleteSessionsByUser(ctx context.Context, userID string) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	for k, s := range r.repo.sessions {
+		if s.UserID == userID {
+			delete(r.repo.sessions, k)
+		}
+	}
+	return nil
+}
+
+func (r *memSessionRepo) DeleteExpiredSessions(ctx context.Context) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	now := time.Now().UTC()
+	for k, s := range r.repo.sessions {
+		if now.After(s.ExpiresAt) {
+			delete(r.repo.sessions, k)
+		}
+	}
 	return nil
 }

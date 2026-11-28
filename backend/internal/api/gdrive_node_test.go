@@ -570,7 +570,7 @@ func TestGDrive_BrowserCallbackRedirect(t *testing.T) {
 		t.Fatalf("failed registering user: %v", err)
 	}
 
-	state := fmt.Sprintf("%s:12345678", user.ID)
+	state := auth.SignOAuthState(user.ID)
 	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_oauth_code&state=%s", state), nil)
 	req.AddCookie(&http.Cookie{
 		Name:  "session_token",
@@ -702,8 +702,8 @@ func TestGDrive_OAuthUserResolution_AccountLinking(t *testing.T) {
 		t.Fatalf("failed registering existing user: %v", err)
 	}
 
-	// Browser GET redirect arrives from Google with state="anon:99999" (user initiated while not logged in)
-	req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback?code=mock_oauth_code&state=anon:99999", nil)
+	// Browser GET redirect arrives from Google with signed anon state (user initiated while not logged in)
+	req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback?code=mock_oauth_code&state="+auth.SignOAuthState("anon"), nil)
 	rec := httptest.NewRecorder()
 	env.router.ServeHTTP(rec, req)
 
@@ -765,7 +765,7 @@ func TestGDrive_OAuthUserResolution_NewUserCreation(t *testing.T) {
 	// Browser GET callback with query param instructing mock userinfo to return newEmail
 	SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=%s", env.gdriveServer.URL, newEmail))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback?code=mock_oauth_code&state=anon:88888", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback?code=mock_oauth_code&state="+auth.SignOAuthState("anon"), nil)
 	rec := httptest.NewRecorder()
 	env.router.ServeHTTP(rec, req)
 
@@ -808,7 +808,7 @@ func TestGDrive_OAuthUserResolution_UnauthenticatedGraceful(t *testing.T) {
 	// Direct mock userinfo to fail
 	SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=fail", env.gdriveServer.URL))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback?code=mock_oauth_code&state=anon:77777", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/oauth/google/callback?code=mock_oauth_code&state="+auth.SignOAuthState("anon"), nil)
 	rec := httptest.NewRecorder()
 	env.router.ServeHTTP(rec, req)
 
@@ -842,7 +842,7 @@ func TestGDrive_MultiAccount_IndependentNodes(t *testing.T) {
 
 	// 2. Connect First Google Drive Account (drive1@example.com)
 	SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=drive1@example.com", env.gdriveServer.URL))
-	req1 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code_1&state=%s:1", owner.ID), nil)
+	req1 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code_1&state=%s", auth.SignOAuthState(owner.ID)), nil)
 	req1.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
 	rec1 := httptest.NewRecorder()
 	env.router.ServeHTTP(rec1, req1)
@@ -857,7 +857,7 @@ func TestGDrive_MultiAccount_IndependentNodes(t *testing.T) {
 
 	// 3. Connect Second Google Drive Account (drive2@example.com)
 	SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=drive2@example.com", env.gdriveServer.URL))
-	req2 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code_2&state=%s:2", owner.ID), nil)
+	req2 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code_2&state=%s", auth.SignOAuthState(owner.ID)), nil)
 	req2.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
 	rec2 := httptest.NewRecorder()
 	env.router.ServeHTTP(rec2, req2)
@@ -957,7 +957,7 @@ func TestOAuth_RedirectURLs_ProductionVsDevelopment(t *testing.T) {
 		t.Setenv("GOOGLE_REDIRECT_URI", "")
 
 		SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=prod_user@example.com", env.gdriveServer.URL))
-		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s:1", user.ID), nil)
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s", auth.SignOAuthState(user.ID)), nil)
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
 		rec := httptest.NewRecorder()
 		env.router.ServeHTTP(rec, req)
@@ -983,7 +983,7 @@ func TestOAuth_RedirectURLs_ProductionVsDevelopment(t *testing.T) {
 		t.Setenv("GOOGLE_REDIRECT_URI", "https://clouddump.antideploy.app/api/oauth/google/callback")
 
 		SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=override_user@example.com", env.gdriveServer.URL))
-		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s:2", user.ID), nil)
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s", auth.SignOAuthState(user.ID)), nil)
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
 		rec := httptest.NewRecorder()
 		env.router.ServeHTTP(rec, req)
@@ -1004,7 +1004,7 @@ func TestOAuth_RedirectURLs_ProductionVsDevelopment(t *testing.T) {
 		t.Setenv("GOOGLE_REDIRECT_URI", "http://localhost:8080/api/oauth/google/callback")
 
 		SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=dev_user@example.com", env.gdriveServer.URL))
-		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s:3", user.ID), nil)
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s", auth.SignOAuthState(user.ID)), nil)
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
 		rec := httptest.NewRecorder()
 		env.router.ServeHTTP(rec, req)
@@ -1020,7 +1020,7 @@ func TestOAuth_RedirectURLs_ProductionVsDevelopment(t *testing.T) {
 		t.Setenv("FRONTEND_URL", "https://custom.clouddump.com")
 
 		SetUserInfoEndpointForTest(fmt.Sprintf("%s/userinfo?email=custom_user@example.com", env.gdriveServer.URL))
-		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s:4", user.ID), nil)
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/oauth/google/callback?code=mock_code&state=%s", auth.SignOAuthState(user.ID)), nil)
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session.Token})
 		rec := httptest.NewRecorder()
 		env.router.ServeHTTP(rec, req)

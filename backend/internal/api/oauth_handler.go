@@ -90,14 +90,7 @@ func (h *OAuthHandler) GetAuthURL(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.GetEffectiveUserID(r)
-	state := r.URL.Query().Get("state")
-	if state == "" {
-		if userID != "" && userID != "default_user" && userID != "anon" {
-			state = fmt.Sprintf("%s:%d", userID, time.Now().UnixNano())
-		} else {
-			state = fmt.Sprintf("anon:%d", time.Now().UnixNano())
-		}
-	}
+	state := auth.SignOAuthState(userID)
 
 	authURL := conf.AuthCodeURL(state)
 	w.Header().Set("Content-Type", "application/json")
@@ -198,17 +191,13 @@ func (h *OAuthHandler) resolveCloudDumpUser(
 		}
 	}
 
-	// 2. Check user ID in OAuth state parameter
-	if state != "" {
-		parts := strings.Split(state, ":")
-		if len(parts) > 0 {
-			stateUserID := strings.TrimSpace(parts[0])
-			if stateUserID != "" && stateUserID != "default_user" && stateUserID != "anon" {
-				if h.repo != nil && h.repo.Users() != nil {
-					user, err := h.repo.Users().GetUserByID(ctx, stateUserID)
-					if err == nil && user != nil {
-						return user, nil
-					}
+	// 2. Check cryptographically verified user ID in OAuth state parameter
+	if stateUserID, ok := auth.VerifyOAuthState(state); ok {
+		if stateUserID != "" && stateUserID != "default_user" && stateUserID != "anon" {
+			if h.repo != nil && h.repo.Users() != nil {
+				user, err := h.repo.Users().GetUserByID(ctx, stateUserID)
+				if err == nil && user != nil {
+					return user, nil
 				}
 			}
 		}
@@ -423,6 +412,10 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		}
 
 		state := r.URL.Query().Get("state")
+		if _, ok := auth.VerifyOAuthState(state); !ok {
+			http.Redirect(w, r, fmt.Sprintf("%s/nodes?gdrive_error=invalid_or_expired_oauth_state", frontendURL), http.StatusTemporaryRedirect)
+			return
+		}
 
 		tok, err := h.oauthService.GetGoogleConfig().ExchangeCode(r.Context(), code)
 		if err != nil {

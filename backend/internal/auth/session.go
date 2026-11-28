@@ -1,12 +1,15 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/bwithraju/clouddump/backend/internal/database"
 )
 
 var (
@@ -32,22 +35,35 @@ func (s *Session) IsExpired() bool {
 	return time.Now().UTC().After(s.ExpiresAt)
 }
 
-// SessionStore maintains in-memory sessions securely.
+// SessionStore maintains authenticated sessions with in-memory caching and optional database persistence.
 type SessionStore struct {
 	sessions map[string]*Session
+	repo     database.SessionRepository
 	ttl      time.Duration
 	mu       sync.RWMutex
 }
 
-// NewSessionStore creates a thread-safe SessionStore.
-func NewSessionStore(ttl time.Duration) *SessionStore {
+// NewSessionStore creates a thread-safe SessionStore, optionally backed by a persistent SessionRepository.
+func NewSessionStore(ttl time.Duration, repos ...database.SessionRepository) *SessionStore {
 	if ttl <= 0 {
 		ttl = DefaultSessionTTL
 	}
+	var repo database.SessionRepository
+	if len(repos) > 0 {
+		repo = repos[0]
+	}
 	return &SessionStore{
 		sessions: make(map[string]*Session),
+		repo:     repo,
 		ttl:      ttl,
 	}
+}
+
+// SetSessionRepository attaches a persistent SessionRepository to an existing SessionStore.
+func (s *SessionStore) SetSessionRepository(repo database.SessionRepository) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.repo = repo
 }
 
 // CreateSession generates a high-entropy cryptographically random session token.
@@ -71,8 +87,22 @@ func (s *SessionStore) CreateSession(userID string) (*Session, error) {
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.sessions[token] = sess
+	repo := s.repo
+	s.mu.Unlock()
+
+	if repo != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := repo.CreateSession(ctx, &database.SessionRecord{
+			Token:     sess.Token,
+			UserID:    sess.UserID,
+			CreatedAt: sess.CreatedAt,
+			ExpiresAt: sess.ExpiresAt,
+		}); err != nil {
+			return nil, fmt.Errorf("failed persisting session: %w", err)
+		}
+	}
 
 	return sess, nil
 }
@@ -85,7 +115,28 @@ func (s *SessionStore) GetSession(token string) (*Session, error) {
 
 	s.mu.RLock()
 	sess, ok := s.sessions[token]
+	repo := s.repo
 	s.mu.RUnlock()
+
+	if !ok && repo != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		rec, err := repo.GetSession(ctx, token)
+		if err == nil && rec != nil {
+			sess = &Session{
+				Token:     rec.Token,
+				UserID:    rec.UserID,
+				CreatedAt: rec.CreatedAt,
+				ExpiresAt: rec.ExpiresAt,
+			}
+			ok = true
+			if !sess.IsExpired() {
+				s.mu.Lock()
+				s.sessions[token] = sess
+				s.mu.Unlock()
+			}
+		}
+	}
 
 	if !ok {
 		return nil, ErrSessionNotFound
@@ -102,17 +153,31 @@ func (s *SessionStore) GetSession(token string) (*Session, error) {
 // RevokeSession destroys a session upon logout.
 func (s *SessionStore) RevokeSession(token string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(s.sessions, token)
+	repo := s.repo
+	s.mu.Unlock()
+
+	if repo != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = repo.DeleteSession(ctx, token)
+	}
 }
 
 // RevokeAllForUser terminates all active sessions for a user ID.
 func (s *SessionStore) RevokeAllForUser(userID string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for token, sess := range s.sessions {
 		if sess.UserID == userID {
 			delete(s.sessions, token)
 		}
+	}
+	repo := s.repo
+	s.mu.Unlock()
+
+	if repo != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = repo.DeleteSessionsByUser(ctx, userID)
 	}
 }

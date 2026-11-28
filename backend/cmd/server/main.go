@@ -158,7 +158,7 @@ func main() {
 	}
 
 	// 5. Initialize Auth & OAuth Services & Handlers
-	sessionStore := auth.NewSessionStore(24 * time.Hour)
+	sessionStore := auth.NewSessionStore(24*time.Hour, repo.Sessions())
 	authService := auth.NewAuthService(repo.Users(), sessionStore)
 	authHandler := api.NewAuthHandler(authService)
 
