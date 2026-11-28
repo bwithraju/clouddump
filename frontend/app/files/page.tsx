@@ -32,7 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBytes, formatDate } from "@/lib/utils";
-import { downloadFileWithProgress, DownloadState } from "@/lib/api";
+import { DownloadButton } from "@/components/download-button";
 
 function FileManagerContent() {
   const searchParams = useSearchParams();
@@ -48,7 +48,6 @@ function FileManagerContent() {
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
   const [viewMode, setViewMode] = React.useState<"list" | "grid">("list");
-  const [downloadState, setDownloadState] = React.useState<DownloadState | null>(null);
 
   React.useEffect(() => {
     if (initialQuery) {
@@ -71,37 +70,6 @@ function FileManagerContent() {
     if (["zip", "tar", "gz", "rar"].includes(ext || "")) return <Archive className="h-5 w-5 text-amber-500" />;
     if (["js", "ts", "tsx", "go", "json", "py", "html"].includes(ext || "")) return <FileCode className="h-5 w-5 text-indigo-500" />;
     return <FileText className="h-5 w-5 text-blue-500" />;
-  };
-
-  const handleDownload = async (fileId: string, filename: string) => {
-    setDownloadState({
-      fileId,
-      filename,
-      status: "downloading",
-      loadedBytes: 0,
-      totalBytes: 0,
-      percent: 0,
-    });
-
-    try {
-      await downloadFileWithProgress(fileId, filename, (loaded, total, percent) => {
-        setDownloadState((prev) =>
-          prev && prev.fileId === fileId
-            ? { ...prev, loadedBytes: loaded, totalBytes: total, percent }
-            : prev
-        );
-      });
-      setDownloadState((prev) =>
-        prev && prev.fileId === fileId ? { ...prev, status: "completed", percent: 100 } : prev
-      );
-      setTimeout(() => setDownloadState(null), 4000);
-    } catch (err: any) {
-      setDownloadState((prev) =>
-        prev && prev.fileId === fileId
-          ? { ...prev, status: "failed", error: err.message || "Download failed" }
-          : prev
-      );
-    }
   };
 
   const handleDelete = async (id: string, filename: string) => {
@@ -368,20 +336,7 @@ function FileManagerContent() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleDownload(file.id, file.filename)}
-                        disabled={file.status === "DELETING" || (downloadState?.status === "downloading" && downloadState.fileId === file.id)}
-                        title={file.status === "DELETING" ? "File is being deleted" : "Download file"}
-                        className="h-8 w-8 text-gray-500 hover:text-slate-900 disabled:opacity-40"
-                      >
-                        {downloadState?.status === "downloading" && downloadState.fileId === file.id ? (
-                          <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-                        ) : (
-                          <Download className="h-4 w-4" />
-                        )}
-                      </Button>
+                      <DownloadButton file={file} compact />
                       <Link
                         href={`/files/${file.id}`}
                         className={getButtonClassName("ghost", "sm", "h-8 px-2 text-xs text-gray-600 hover:text-slate-900")}
@@ -473,16 +428,7 @@ function FileManagerContent() {
               <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">
                 <span className="text-[11px] text-gray-400">{formatDate(file.created_at)}</span>
                 <div className="flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    disabled={file.status === "DELETING"}
-                    onClick={() => handleDownload(file.id, file.filename)}
-                    title={file.status === "DELETING" ? "File is being deleted" : "Download file"}
-                    className="h-7 w-7 text-gray-500 hover:text-slate-900 disabled:opacity-40"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                  </Button>
+                  <DownloadButton file={file} compact className="h-7 px-2" />
                   <Button
                     variant="ghost"
                     size="icon"

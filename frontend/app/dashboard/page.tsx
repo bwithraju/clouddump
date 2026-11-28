@@ -40,7 +40,8 @@ import { Button, getButtonClassName } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBytes, formatDate } from "@/lib/utils";
-import { downloadFileWithProgress, DownloadState, deleteFile } from "@/lib/api";
+import { deleteFile } from "@/lib/api";
+import { DownloadButton } from "@/components/download-button";
 
 export default function DashboardPage() {
   const queryClient = useQueryClient();
@@ -51,7 +52,6 @@ export default function DashboardPage() {
 
   // View state: List vs Grid
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
-  const [downloadState, setDownloadState] = useState<DownloadState | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectedFileIds, setSelectedFileIds] = useState<Record<string, boolean>>({});
 
@@ -80,37 +80,6 @@ export default function DashboardPage() {
     if (["zip", "tar", "gz", "rar"].includes(ext || "")) return <Archive className="h-5 w-5 text-amber-500" />;
     if (["js", "ts", "tsx", "go", "json", "py", "html"].includes(ext || "")) return <FileCode className="h-5 w-5 text-indigo-500" />;
     return <FileText className="h-5 w-5 text-blue-500" />;
-  };
-
-  const handleDownload = async (fileId: string, filename: string) => {
-    setDownloadState({
-      fileId,
-      filename,
-      status: "downloading",
-      loadedBytes: 0,
-      totalBytes: 0,
-      percent: 0,
-    });
-
-    try {
-      await downloadFileWithProgress(fileId, filename, (loaded, total, percent) => {
-        setDownloadState((prev) =>
-          prev && prev.fileId === fileId
-            ? { ...prev, loadedBytes: loaded, totalBytes: total, percent }
-            : prev
-        );
-      });
-      setDownloadState((prev) =>
-        prev && prev.fileId === fileId ? { ...prev, status: "completed", percent: 100 } : prev
-      );
-      setTimeout(() => setDownloadState(null), 4000);
-    } catch (err: any) {
-      setDownloadState((prev) =>
-        prev && prev.fileId === fileId
-          ? { ...prev, status: "failed", error: err.message || "Download failed" }
-          : prev
-      );
-    }
   };
 
   const handleDelete = async (fileId: string, filename: string) => {
@@ -464,30 +433,6 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {downloadState && (
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2 font-medium text-slate-900">
-              {downloadState.status === "downloading" && <Loader2 className="h-4 w-4 text-indigo-600 animate-spin" />}
-              {downloadState.status === "completed" && <CheckCircle2 className="h-4 w-4 text-emerald-600" />}
-              {downloadState.status === "failed" && <AlertCircle className="h-4 w-4 text-rose-600" />}
-              <span>
-                {downloadState.status === "downloading" ? "Downloading: " : downloadState.status === "completed" ? "Downloaded: " : "Failed: "}
-                {downloadState.filename}
-              </span>
-            </div>
-            <span className="font-mono text-indigo-600 font-medium">
-              {downloadState.percent > 0 ? `${downloadState.percent}%` : "Streaming..."}
-            </span>
-          </div>
-          <Progress value={downloadState.percent} className="h-2" />
-          <div className="flex justify-between text-[11px] text-gray-400">
-            <span>{formatBytes(downloadState.loadedBytes)} of {formatBytes(downloadState.totalBytes)}</span>
-            {downloadState.error && <span className="text-rose-600">{downloadState.error}</span>}
-          </div>
-        </div>
-      )}
-
       {/* 6. "All documents" Section (Matching BacCloud Reference Table) */}
       <div className="space-y-3">
         {/* Section Header Controls */}
@@ -635,20 +580,7 @@ export default function DashboardPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleDownload(file.id, file.filename)}
-                            disabled={downloadState?.status === "downloading" && downloadState.fileId === file.id}
-                            title="Download file"
-                            className="h-8 w-8 text-gray-500 hover:text-slate-900"
-                          >
-                            {downloadState?.status === "downloading" && downloadState.fileId === file.id ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-                            ) : (
-                              <Download className="h-4 w-4" />
-                            )}
-                          </Button>
+                          <DownloadButton file={file} compact />
                           <Link
                             href={`/files/${file.id}`}
                             className={getButtonClassName("ghost", "sm", "h-8 px-2 text-xs text-gray-600 hover:text-slate-900")}
@@ -716,14 +648,7 @@ export default function DashboardPage() {
                 <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">
                   <span className="text-[11px] text-gray-400">{formatDate(file.created_at)}</span>
                   <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleDownload(file.id, file.filename)}
-                      className="h-7 w-7 text-gray-500 hover:text-slate-900"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                    </Button>
+                    <DownloadButton file={file} compact className="h-7 px-2" />
                     <Button
                       variant="ghost"
                       size="icon"

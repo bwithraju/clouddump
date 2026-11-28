@@ -305,7 +305,7 @@ func withCORS(next http.Handler, allowedOrigins []string) http.Handler {
 
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Filename, X-File-Size, X-User-ID, X-Replication-Factor, Cookie")
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Set-Cookie")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, X-Total-Chunks, X-Chunk-Size, Set-Cookie")
 
 		if r.Method == http.MethodOptions {
 			if origin != "" && !allowOrigin && len(allowedMap) > 0 && !allowedMap["*"] {

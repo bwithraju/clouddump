@@ -133,14 +133,33 @@ export interface SystemActivityResponse {
   failed_operations: FailedOperation[];
 }
 
-export interface DownloadState {
-  fileId: string;
-  filename: string;
-  status: "idle" | "downloading" | "completed" | "failed";
+export interface DownloadProgressInfo {
   loadedBytes: number;
   totalBytes: number;
   percent: number;
+  assembledChunks: number;
+  totalChunks: number;
+  chunkSize: number;
+  speedBps: number;
+  etaSeconds: number | null;
+}
+
+export interface DownloadState {
+  fileId: string;
+  filename: string;
+  status: "idle" | "preparing" | "downloading" | "completed" | "failed" | "cancelled";
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  assembledChunks: number;
+  totalChunks: number;
+  chunkSize: number;
+  speedBps: number;
+  etaSeconds: number | null;
+  blobUrl?: string;
+  autoSaved?: boolean;
   error?: string;
+  startedAt: number;
 }
 
 // Auth Token Storage Management
@@ -516,23 +535,81 @@ export function downloadFile(id: string, filename: string): void {
   });
 }
 
+export interface DownloadOptions {
+  expectedTotalBytes?: number;
+  expectedTotalChunks?: number;
+  expectedChunkSize?: number;
+  signal?: AbortSignal;
+  onProgress?: (info: DownloadProgressInfo) => void;
+}
+
+export interface DownloadResult {
+  blobUrl: string;
+  autoSaved: boolean;
+  totalBytes: number;
+}
+
+export function triggerBlobDownload(blobUrl: string, filename: string): boolean {
+  try {
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.setAttribute("download", filename);
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function downloadFileWithProgress(
   id: string,
   filename: string,
-  onProgress?: (loaded: number, total: number, percent: number) => void
-): Promise<void> {
+  onProgressOrOptions?: ((loaded: number, total: number, percent: number) => void) | DownloadOptions
+): Promise<DownloadResult> {
+  const options: DownloadOptions =
+    typeof onProgressOrOptions === "function"
+      ? {
+          onProgress: (info) =>
+            onProgressOrOptions(info.loadedBytes, info.totalBytes, info.percent),
+        }
+      : onProgressOrOptions || {};
+
   const downloadUrl = `${API_BASE_URL}/files/${encodeURIComponent(id)}/download`;
   const res = await fetch(downloadUrl, {
     headers: getAuthHeaders(),
     credentials: "include",
+    signal: options.signal,
   });
+
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Download failed (${res.status}): ${errText}`);
+    let errText = "";
+    try {
+      errText = await res.text();
+    } catch {
+      // ignore body read error
+    }
+    throw new Error(errText ? `Download failed (${res.status}): ${errText}` : `Download failed (HTTP ${res.status})`);
   }
 
   const contentLengthHeader = res.headers.get("Content-Length");
-  const total = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0;
+  const totalChunksHeader = res.headers.get("X-Total-Chunks");
+  const chunkSizeHeader = res.headers.get("X-Chunk-Size");
+
+  const headerTotal = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0;
+  const total = headerTotal > 0 ? headerTotal : options.expectedTotalBytes || 0;
+
+  const headerChunks = totalChunksHeader ? parseInt(totalChunksHeader, 10) : 0;
+  const totalChunks = headerChunks > 0 ? headerChunks : options.expectedTotalChunks || 1;
+
+  const headerChunkSize = chunkSizeHeader ? parseInt(chunkSizeHeader, 10) : 0;
+  const chunkSize =
+    headerChunkSize > 0
+      ? headerChunkSize
+      : options.expectedChunkSize || (total > 0 && totalChunks > 0 ? Math.ceil(total / totalChunks) : 2 * 1024 * 1024);
+
   let loaded = 0;
 
   const reader = res.body?.getReader();
@@ -540,28 +617,89 @@ export async function downloadFileWithProgress(
     throw new Error("Unable to read download response stream");
   }
 
+  // Emit initial progress immediately once headers arrive
+  const startTime = performance.now();
+  let lastSampleTime = startTime;
+  let lastSampleBytes = 0;
+  let smoothedSpeed = 0;
+  let lastEmitTime = 0;
+
+  const emitProgress = (force: boolean) => {
+    if (!options.onProgress) return;
+    const now = performance.now();
+    if (!force && now - lastEmitTime < 120) return;
+    lastEmitTime = now;
+
+    const dt = (now - lastSampleTime) / 1000;
+    if (dt >= 0.25) {
+      const instantSpeed = (loaded - lastSampleBytes) / dt;
+      smoothedSpeed = smoothedSpeed === 0 ? instantSpeed : smoothedSpeed * 0.65 + instantSpeed * 0.35;
+      lastSampleTime = now;
+      lastSampleBytes = loaded;
+    } else if (smoothedSpeed === 0 && loaded > 0) {
+      const totalDt = Math.max(0.05, (now - startTime) / 1000);
+      smoothedSpeed = loaded / totalDt;
+    }
+
+    const percent = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
+    const assembledChunks =
+      loaded === 0
+        ? 0
+        : totalChunks <= 1
+        ? 1
+        : Math.min(totalChunks, Math.floor(loaded / chunkSize) + 1);
+    const etaSeconds =
+      smoothedSpeed > 0 && total > loaded ? (total - loaded) / smoothedSpeed : null;
+
+    options.onProgress({
+      loadedBytes: loaded,
+      totalBytes: total,
+      percent,
+      assembledChunks,
+      totalChunks,
+      chunkSize,
+      speedBps: Math.max(0, smoothedSpeed),
+      etaSeconds,
+    });
+  };
+
+  emitProgress(true);
+
   const chunks: BlobPart[] = [];
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(value as unknown as BlobPart);
-      loaded += value.length;
-      if (onProgress && total > 0) {
-        onProgress(loaded, total, Math.round((loaded / total) * 100));
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value as unknown as BlobPart);
+        loaded += value.length;
+        emitProgress(false);
       }
     }
+  } catch (err) {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore cancel errors
+    }
+    throw err;
   }
 
-  const blob = new Blob(chunks, { type: res.headers.get("Content-Type") || "application/octet-stream" });
+  if (total > 0 && loaded < total) {
+    throw new Error(`Download stream interrupted: received ${loaded} of ${total} bytes`);
+  }
+
+  const blob = new Blob(chunks, {
+    type: res.headers.get("Content-Type") || "application/octet-stream",
+  });
   const blobUrl = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = blobUrl;
-  link.setAttribute("download", filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(blobUrl);
+  const autoSaved = triggerBlobDownload(blobUrl, filename);
+
+  return {
+    blobUrl,
+    autoSaved,
+    totalBytes: loaded,
+  };
 }
 
 // System Telemetry & Monitoring APIs

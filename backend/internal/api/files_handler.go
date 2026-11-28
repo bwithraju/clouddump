@@ -495,6 +495,10 @@ func (h *FileHandler) Download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", file.Filename))
 	w.Header().Set("Content-Type", file.MimeType)
 	w.Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))
+	w.Header().Set("X-Total-Chunks", strconv.Itoa(len(chunkMetas)))
+	w.Header().Set("X-Chunk-Size", strconv.FormatInt(file.ChunkSize, 10))
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.Header().Set("Cache-Control", "no-store")
 
 	// Stream reconstruction directly to client response
 	written, err := h.reconstructor.ReconstructTo(ctx, chunkMetas, w)

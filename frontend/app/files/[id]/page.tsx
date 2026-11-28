@@ -23,7 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBytes, formatDate } from "@/lib/utils";
-import { downloadFile } from "@/lib/api";
+import { DownloadButton } from "@/components/download-button";
 
 export default function FileDetailsPage() {
   const params = useParams();
@@ -136,15 +136,7 @@ export default function FileDetailsPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button
-            onClick={() => downloadFile(file.id, file.filename)}
-            disabled={file.status !== "COMPLETED"}
-            className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white shadow-xs disabled:opacity-40"
-            title={file.status === "DEGRADED" ? "File is degraded: node offline" : file.status === "DELETING" ? "File is being deleted" : "Download File"}
-          >
-            <Download className="h-4 w-4" />
-            Download File
-          </Button>
+          <DownloadButton file={file} />
 
           <Button
             variant="destructive"

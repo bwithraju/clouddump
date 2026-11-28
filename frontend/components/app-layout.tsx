@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "@/components/sidebar";
 import { Header } from "@/components/header";
+import { DownloadsPanel } from "@/components/downloads-panel";
 import { useAuth } from "@/hooks/use-auth";
 import { Loader2 } from "lucide-react";
 
@@ -163,6 +164,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </Link>
         </footer>
       </div>
+
+      {/* Persistent Downloads Indicator */}
+      <DownloadsPanel />
     </div>
   );
 }
