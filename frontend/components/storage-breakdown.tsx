@@ -35,15 +35,14 @@ export function StorageBreakdownCards({
 
   const personalBytes = stats?.personal_drive_bytes ?? 0;
   const trashBytes = stats?.drive_trash_bytes ?? 0;
-  const otherBytes = stats?.drive_other_bytes ?? 0;
-  const trashAndOtherBytes = trashBytes + otherBytes;
+  const otherGoogleBytes = stats?.drive_other_bytes ?? 0;
   const driveFree = stats?.drive_free_bytes ?? stats?.available_capacity ?? Math.max(0, driveLimit - (stats?.drive_total_used_bytes ?? stats?.used_capacity ?? 0));
-  const driveTotalUsed = stats?.drive_total_used_bytes ?? (personalBytes + poolUsed + trashAndOtherBytes);
+  const driveTotalUsed = stats?.drive_total_used_bytes ?? (personalBytes + poolUsed + trashBytes + otherGoogleBytes);
 
   const personalPct =
     driveLimit > 0 ? Math.min(100, Number(((personalBytes / driveLimit) * 100).toFixed(1))) : 0;
-  const trashPct =
-    driveLimit > 0 ? Math.min(100 - personalPct, Number(((trashAndOtherBytes / driveLimit) * 100).toFixed(1))) : 0;
+  const otherPct =
+    driveLimit > 0 ? Math.min(100 - personalPct, Number((((trashBytes + otherGoogleBytes) / driveLimit) * 100).toFixed(1))) : 0;
 
   return (
     <div className="space-y-3">
@@ -193,39 +192,48 @@ export function StorageBreakdownCards({
             </span>
           </div>
 
-          {/* Teal + Amber Personal Drive Progress Bar */}
+          {/* Teal + Slate Personal Drive Progress Bar */}
           <div className="h-2.5 w-full overflow-hidden rounded-full bg-teal-50 flex">
             <div
               style={{ width: `${personalPct}%` }}
               className="h-full bg-teal-600 transition-all duration-500"
-              title={`Personal files: ${formatBytes(personalBytes)}`}
+              title={`Personal Drive files: ${formatBytes(personalBytes)}`}
             />
-            {trashPct > 0 && (
+            {otherPct > 0 && (
               <div
-                style={{ width: `${trashPct}%` }}
-                className="h-full bg-amber-400 transition-all duration-500"
-                title={`Trash / Other: ${formatBytes(trashAndOtherBytes)}`}
+                style={{ width: `${otherPct}%` }}
+                className="h-full bg-slate-400 transition-all duration-500"
+                title={`Gmail & Photos: ${formatBytes(otherGoogleBytes)} · Drive Trash: ${formatBytes(trashBytes)}`}
               />
             )}
           </div>
 
           {/* Detailed Drive Breakdown */}
-          <div className="grid grid-cols-3 gap-2 pt-1 border-t border-gray-100 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-gray-100 text-xs">
             <div className="rounded-lg bg-teal-50/60 p-2.5 border border-teal-100/80">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-700">
-                Personal Files
+                Personal Drive
               </div>
               <div className="font-mono font-bold text-slate-900 mt-0.5">
                 {formatBytes(personalBytes)}
               </div>
             </div>
 
-            <div className="rounded-lg bg-amber-50/60 p-2.5 border border-amber-100/80">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-700">
-                Trash / Other
+            <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-200/80">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-600">
+                Gmail & Photos
               </div>
               <div className="font-mono font-bold text-slate-900 mt-0.5">
-                {formatBytes(trashAndOtherBytes)}
+                {formatBytes(otherGoogleBytes)}
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-amber-50/60 p-2.5 border border-amber-100/80">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-700">
+                Drive Trash
+              </div>
+              <div className="font-mono font-bold text-slate-900 mt-0.5">
+                {formatBytes(trashBytes)}
               </div>
             </div>
 
@@ -246,10 +254,11 @@ export function StorageBreakdownCards({
         <div className="flex items-center gap-2">
           <Info className="h-4 w-4 text-slate-500 shrink-0" />
           <span className="font-mono text-[11px] sm:text-xs">
-            <strong>Drive total used</strong> ({formatBytes(driveTotalUsed)}) ={" "}
-            <span className="text-teal-700 font-semibold">Personal files {formatBytes(personalBytes)}</span> +{" "}
+            <strong>Account total used</strong> ({formatBytes(driveTotalUsed)}) ={" "}
+            <span className="text-teal-700 font-semibold">Personal Drive {formatBytes(personalBytes)}</span> +{" "}
             <span className="text-indigo-700 font-semibold">Pool chunks {formatBytes(poolUsed)}</span> +{" "}
-            <span className="text-amber-700 font-semibold">Trash/Other {formatBytes(trashAndOtherBytes)}</span>
+            <span className="text-slate-700 font-semibold">Gmail &amp; Photos {formatBytes(otherGoogleBytes)}</span> +{" "}
+            <span className="text-amber-700 font-semibold">Drive Trash {formatBytes(trashBytes)}</span>
           </span>
         </div>
         <span className="text-[11px] text-gray-500">

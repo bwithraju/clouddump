@@ -304,7 +304,8 @@ export default function StorageNodesPage() {
                       const limit = node.drive_limit_bytes ?? node.total_capacity;
                       const poolBytes = node.pool_used_bytes ?? 0;
                       const personalBytes = node.personal_used_bytes ?? 0;
-                      const trashOtherBytes = (node.drive_trash_bytes ?? 0) + (node.drive_other_bytes ?? 0);
+                      const trashBytes = node.drive_trash_bytes ?? 0;
+                      const otherGoogleBytes = node.drive_other_bytes ?? 0;
                       const freeBytes = node.drive_free_bytes ?? node.available_capacity;
                       const poolNodePct = limit > 0 ? Math.min(100, Math.round((poolBytes / limit) * 100)) : 0;
                       const personalNodePct = limit > 0 ? Math.min(100, Math.round((personalBytes / limit) * 100)) : 0;
@@ -337,9 +338,10 @@ export default function StorageNodesPage() {
                             </div>
                           </div>
 
-                          <div className="flex justify-between text-[11px] text-gray-500 pt-0.5">
+                          <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-[11px] text-gray-500 pt-0.5">
                             <span>Free: <strong className="text-emerald-700">{formatBytes(freeBytes)}</strong></span>
-                            <span>Trash/Other: {formatBytes(trashOtherBytes)}</span>
+                            <span>Gmail/Photos: {formatBytes(otherGoogleBytes)}</span>
+                            <span>Trash: {formatBytes(trashBytes)}</span>
                             <span className="text-slate-700 font-medium">Cap {formatBytes(limit)}</span>
                           </div>
                         </div>

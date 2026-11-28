@@ -152,26 +152,40 @@ func (h *NodesHandler) enrichPoolStats(ctx context.Context, userID string, stats
 			}
 		}
 
+		// Google Drive storageQuota fields:
+		// - usage: total across Google Account (Drive + Gmail + Google Photos)
+		// - usageInDrive: total in Google Drive (includes active Drive files, Pool chunks, and Drive Trash)
+		// - usageInDriveTrash: trashed files in Google Drive (subset of usageInDrive)
 		inDrive := q.UsageInDrive
 		if inDrive == 0 && q.Usage > 0 {
-			inDrive = q.Usage - q.UsageInDriveTrash
-			if inDrive < 0 {
-				inDrive = 0
-			}
+			inDrive = q.Usage
+		}
+
+		trashBytes := q.UsageInDriveTrash
+		if trashBytes > inDrive {
+			trashBytes = inDrive
+		}
+
+		activeInDrive := inDrive - trashBytes
+		if activeInDrive < 0 {
+			activeInDrive = 0
 		}
 
 		poolInDrive := nodePoolBytes
-		if poolInDrive > inDrive {
-			poolInDrive = inDrive
+		if poolInDrive > activeInDrive {
+			poolInDrive = activeInDrive
 		}
-		personalBytes := inDrive - poolInDrive
+
+		personalBytes := activeInDrive - poolInDrive
 		if personalBytes < 0 {
 			personalBytes = 0
 		}
-		otherBytes := q.Usage - inDrive - q.UsageInDriveTrash
+
+		otherBytes := q.Usage - inDrive
 		if otherBytes < 0 {
 			otherBytes = 0
 		}
+
 		freeBytes := q.Limit - q.Usage
 		if freeBytes < 0 {
 			freeBytes = 0
@@ -180,14 +194,14 @@ func (h *NodesHandler) enrichPoolStats(ctx context.Context, userID string, stats
 		nodeStat.DriveLimitBytes = q.Limit
 		nodeStat.DriveUsedBytes = q.Usage
 		nodeStat.PersonalUsedBytes = personalBytes
-		nodeStat.DriveTrashBytes = q.UsageInDriveTrash
+		nodeStat.DriveTrashBytes = trashBytes
 		nodeStat.DriveOtherBytes = otherBytes
 		nodeStat.DriveFreeBytes = freeBytes
 
 		driveLimitTotal += q.Limit
 		driveUsedTotal += q.Usage
 		personalDriveTotal += personalBytes
-		driveTrashTotal += q.UsageInDriveTrash
+		driveTrashTotal += trashBytes
 		driveOtherTotal += otherBytes
 		driveFreeTotal += freeBytes
 	}
