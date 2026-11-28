@@ -66,11 +66,17 @@ export default function LandingPage() {
             >
               Technology
             </a>
+            <a
+              href="#faq"
+              className="hover:text-slate-900 transition-colors"
+            >
+              FAQ
+            </a>
             <Link
               href="/privacy"
               className="hover:text-slate-900 transition-colors"
             >
-              Security
+              Privacy
             </Link>
           </nav>
 
@@ -612,6 +618,60 @@ export default function LandingPage() {
       </section>
 
       {/* ------------------------------------------------------------- */}
+      {/* F2. Frequently Asked Questions */}
+      {/* ------------------------------------------------------------- */}
+      <section id="faq" className="py-20 bg-[#f8f9fb] border-t border-gray-200/70">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+          <div className="text-center space-y-3">
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+              Frequently Asked Questions
+            </h2>
+            <p className="text-sm text-slate-600">
+              How CloudDump stores, chunks, and protects your files across Google Drive nodes.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-left">
+            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-xs space-y-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                How are my files split across nodes?
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Every uploaded file is split into 2 MB chunks with SHA-256 verification and distributed across your connected Google Drive nodes.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-xs space-y-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                Does CloudDump read my personal Drive files?
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                No. CloudDump stores its pool chunks inside a dedicated folder and only reads quota metadata (`drive.about.get`) to display your remaining free space accurately.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-xs space-y-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                What happens if an upload is interrupted?
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Resumable upload sessions track every completed 2 MB chunk on the server and in your browser, so refreshing or losing Wi-Fi resumes from the last completed chunk.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-xs space-y-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                Do I get replication with one Google Drive?
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                With a single connected node, chunks are stored without cross-node replicas. Connect a second Google Drive node on the Nodes page to enable multi-node distribution.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ------------------------------------------------------------- */}
       {/* G. Clean SaaS Footer */}
       {/* ------------------------------------------------------------- */}
       <footer className="bg-white border-t border-gray-200/80 py-12 text-slate-600 text-xs">
@@ -663,8 +723,8 @@ export default function LandingPage() {
             <div className="flex items-center gap-4">
               <span>Status: Operational</span>
               <span>·</span>
-              <Link href="/api/health" className="hover:underline">
-                API Telemetry
+              <Link href="/status" className="hover:underline">
+                System Status
               </Link>
             </div>
           </div>

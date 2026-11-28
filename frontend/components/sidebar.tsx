@@ -53,7 +53,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   const secondaryItems = [
     { name: "Terms of Service", href: "/terms", icon: FileText },
     { name: "Privacy Policy", href: "/privacy", icon: ShieldCheck },
-    { name: "Health Telemetry", href: "/api/health", external: true, icon: Activity },
+    { name: "System Status", href: "/status", icon: Activity },
   ];
 
   const sidebarContent = (

@@ -177,11 +177,11 @@ export function Header({ onToggleMobileMenu }: HeaderProps) {
 
                 <div className="border-t border-gray-100 pt-2 text-center">
                   <Link
-                    href="/"
+                    href="/nodes"
                     onClick={() => setNotificationsOpen(false)}
                     className="text-[11px] font-medium text-indigo-600 hover:underline"
                   >
-                    View System Dashboard →
+                    View Storage Nodes →
                   </Link>
                 </div>
               </div>
