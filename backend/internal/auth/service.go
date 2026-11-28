@@ -130,3 +130,24 @@ func (s *AuthService) ValidateSession(ctx context.Context, token string) (*datab
 func (s *AuthService) Logout(token string) {
 	s.sessionStore.RevokeSession(token)
 }
+
+// ChangePassword verifies the current password (when one is set) and updates the user's password hash.
+func (s *AuthService) ChangePassword(ctx context.Context, userID, currentPassword, newPassword string) error {
+	user, err := s.userRepo.GetUserByID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("failed to find user: %w", err)
+	}
+
+	if user.PasswordHash != "" {
+		if !CheckPasswordHash(currentPassword, user.PasswordHash) {
+			return ErrInvalidPassword
+		}
+	}
+
+	hash, err := HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+
+	return s.userRepo.UpdatePassword(ctx, userID, hash)
+}

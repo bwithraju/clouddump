@@ -11,6 +11,10 @@ import {
   CheckCircle2,
   X,
   UploadCloud,
+  Settings,
+  LogOut,
+  HardDrive,
+  ChevronDown,
 } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@/hooks/use-auth";
@@ -24,11 +28,12 @@ interface HeaderProps {
 
 export function Header({ onToggleMobileMenu }: HeaderProps) {
   const router = useRouter();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
   const { data: activity } = useSystemActivity();
   const [searchVal, setSearchVal] = React.useState("");
   const [authModalOpen, setAuthModalOpen] = React.useState(false);
   const [notificationsOpen, setNotificationsOpen] = React.useState(false);
+  const [userMenuOpen, setUserMenuOpen] = React.useState(false);
 
   const failedOps = activity?.failed_operations || [];
   const recentOps = activity?.recent_operations || [];
@@ -186,10 +191,72 @@ export function Header({ onToggleMobileMenu }: HeaderProps) {
 
         {/* User Account / Trigger */}
         {isAuthenticated && user ? (
-          <div className="flex items-center gap-2 pl-2 border-l border-gray-200">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white shadow-xs">
-              {user.name ? user.name.slice(0, 1).toUpperCase() : user.email.slice(0, 1).toUpperCase()}
-            </div>
+          <div className="relative flex items-center gap-2 pl-2 border-l border-gray-200">
+            <button
+              type="button"
+              onClick={() => {
+                setUserMenuOpen((prev) => !prev);
+                setNotificationsOpen(false);
+              }}
+              className="flex items-center gap-1.5 rounded-full p-0.5 pr-1.5 hover:bg-gray-100 transition-colors cursor-pointer"
+              aria-label="Account menu"
+              aria-expanded={userMenuOpen}
+            >
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white shadow-xs">
+                {user.name ? user.name.slice(0, 1).toUpperCase() : user.email.slice(0, 1).toUpperCase()}
+              </div>
+              <ChevronDown className="h-3.5 w-3.5 text-gray-500 hidden sm:block" />
+            </button>
+
+            {userMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setUserMenuOpen(false)}
+                />
+                <div className="absolute right-0 top-11 z-40 w-60 rounded-xl border border-gray-200 bg-white p-2 shadow-xl animate-in fade-in zoom-in-95 duration-150">
+                  <div className="px-3 py-2 border-b border-gray-100 mb-1">
+                    <p className="text-xs font-semibold text-slate-900 truncate">
+                      {user.name || "CloudDump User"}
+                    </p>
+                    <p className="text-[11px] text-gray-500 truncate">{user.email}</p>
+                  </div>
+
+                  <Link
+                    href="/settings"
+                    onClick={() => setUserMenuOpen(false)}
+                    className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-gray-100 transition-colors"
+                  >
+                    <Settings className="h-3.5 w-3.5 text-slate-500" />
+                    <span>Account Settings</span>
+                  </Link>
+
+                  <Link
+                    href="/nodes"
+                    onClick={() => setUserMenuOpen(false)}
+                    className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-gray-100 transition-colors"
+                  >
+                    <HardDrive className="h-3.5 w-3.5 text-slate-500" />
+                    <span>Storage Nodes</span>
+                  </Link>
+
+                  <div className="my-1 border-t border-gray-100" />
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setUserMenuOpen(false);
+                      await logout();
+                      router.push("/login");
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <button

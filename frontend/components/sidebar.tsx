@@ -8,6 +8,7 @@ import {
   FolderOpen,
   UploadCloud,
   HardDrive,
+  Settings,
   Activity,
   ShieldCheck,
   FileText,
@@ -46,6 +47,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
     { name: "My files", href: "/files", icon: FolderOpen },
     { name: "Upload", href: "/upload", icon: UploadCloud },
     { name: "Nodes & Storage", href: "/nodes", icon: HardDrive },
+    { name: "Settings", href: "/settings", icon: Settings },
   ];
 
   const secondaryItems = [

@@ -17,6 +17,7 @@ function LoginForm() {
   const [password, setPassword] = React.useState("");
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [googleLoading, setGoogleLoading] = React.useState(false);
+  const [forgotOpen, setForgotOpen] = React.useState(false);
 
   // If already authenticated, redirect
   React.useEffect(() => {
@@ -175,7 +176,20 @@ function LoginForm() {
                 >
                   Password
                 </label>
+                <button
+                  type="button"
+                  onClick={() => setForgotOpen((prev) => !prev)}
+                  className="text-[11px] font-medium text-indigo-600 hover:text-indigo-800 transition-colors cursor-pointer"
+                >
+                  Forgot password?
+                </button>
               </div>
+              {forgotOpen && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5 text-[11px] text-indigo-900">
+                  If you signed up with Google, use <strong>Continue with Google</strong> above. Once signed in, you can update your password anytime in{" "}
+                  <span className="font-semibold">Account Settings</span>.
+                </div>
+              )}
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                 <input

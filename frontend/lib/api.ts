@@ -284,6 +284,26 @@ export async function logout(): Promise<void> {
   }
 }
 
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${API_BASE_URL}/auth/change-password`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    credentials: "include",
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || `Failed to change password: HTTP ${res.status}`);
+  }
+  return data;
+}
+
 export async function fetchCurrentUser(): Promise<User | null> {
   try {
     const res = await fetch(`${API_BASE_URL}/auth/me`, {

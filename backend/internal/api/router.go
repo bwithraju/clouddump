@@ -140,8 +140,10 @@ func NewRouter(configs ...RouterConfig) http.Handler {
 			mux.HandleFunc("POST /api/auth/logout", ah.Logout)
 			if authService != nil {
 				mux.HandleFunc("GET /api/auth/me", auth.RequireAuth(authService, ah.Me))
+				mux.HandleFunc("POST /api/auth/change-password", auth.RequireAuth(authService, ah.ChangePassword))
 			} else {
 				mux.HandleFunc("GET /api/auth/me", ah.Me)
+				mux.HandleFunc("POST /api/auth/change-password", ah.ChangePassword)
 			}
 		}
 

@@ -66,6 +66,7 @@ type UserRepository interface {
 	CreateUser(ctx context.Context, u *User) error
 	GetUserByID(ctx context.Context, id string) (*User, error)
 	GetUserByEmail(ctx context.Context, email string) (*User, error)
+	UpdatePassword(ctx context.Context, userID, passwordHash string) error
 }
 
 // StorageNodeRepository interface.
@@ -191,6 +192,22 @@ func (r *postgresUserRepo) GetUserByEmail(ctx context.Context, email string) (*U
 		return nil, err
 	}
 	return &u, nil
+}
+
+func (r *postgresUserRepo) UpdatePassword(ctx context.Context, userID, passwordHash string) error {
+	query := `UPDATE users SET password_hash = $1, updated_at = $2 WHERE id = $3`
+	res, err := r.db.ExecContext(ctx, query, passwordHash, time.Now().UTC(), userID)
+	if err != nil {
+		return err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 type postgresNodeRepo struct{ db *sql.DB }
@@ -892,6 +909,18 @@ func (r *memUserRepo) GetUserByEmail(ctx context.Context, email string) (*User, 
 		}
 	}
 	return nil, ErrNotFound
+}
+
+func (r *memUserRepo) UpdatePassword(ctx context.Context, userID, passwordHash string) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	u, ok := r.repo.users[userID]
+	if !ok {
+		return ErrNotFound
+	}
+	u.PasswordHash = passwordHash
+	u.UpdatedAt = time.Now().UTC()
+	return nil
 }
 
 type memNodeRepo struct{ repo *MemoryRepository }
