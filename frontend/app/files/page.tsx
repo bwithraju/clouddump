@@ -207,9 +207,16 @@ function FileManagerContent() {
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="text-xs text-gray-500 font-medium">
-            {`${filteredFiles.length} of ${formatCount(files?.length || 0, "file", "files")}`}
-          </span>
+          {isLoading || !files ? (
+            <span className="inline-flex items-center gap-1.5 text-xs text-gray-400 font-medium" aria-busy="true">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+              <span>Loading files…</span>
+            </span>
+          ) : (
+            <span className="text-xs text-gray-500 font-medium">
+              {`${filteredFiles.length} of ${formatCount(files.length, "file", "files")}`}
+            </span>
+          )}
 
           <div className="flex rounded-lg border border-gray-200 bg-white p-0.5 shadow-xs text-xs">
             <button
