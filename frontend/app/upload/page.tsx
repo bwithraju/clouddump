@@ -903,34 +903,31 @@ export default function UploadPage() {
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
                     Destination Node
                   </div>
-                  {onlineNodeList.length <= 1 ? (
-                    <>
-                      <div
-                        className="font-semibold text-slate-900 mt-0.5 truncate"
-                        title={onlineNodeList[0]?.account_email || onlineNodeList[0]?.name}
-                      >
-                        {onlineNodeList[0]?.account_email || onlineNodeList[0]?.name || "Drive Node"}
-                      </div>
-                      <div className="text-[11px] text-gray-500">Single active target</div>
-                    </>
-                  ) : (
-                    <>
-                      <select
-                        value={selectedDestNodeId}
-                        onChange={(e) => setSelectedDestNodeId(e.target.value)}
-                        className="mt-1 w-full rounded border border-gray-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        aria-label="Destination storage node"
-                      >
+                  <select
+                    value={onlineNodeList.length <= 1 ? (onlineNodeList[0]?.id || "auto") : selectedDestNodeId}
+                    onChange={(e) => setSelectedDestNodeId(e.target.value)}
+                    disabled={onlineNodeList.length <= 1}
+                    className="mt-1 w-full rounded border border-gray-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed"
+                    aria-label="Destination storage node"
+                  >
+                    {onlineNodeList.length <= 1 ? (
+                      <option value={onlineNodeList[0]?.id || "auto"}>
+                        {onlineNodeList[0]?.account_email || onlineNodeList[0]?.name || "No node connected"}
+                      </option>
+                    ) : (
+                      <>
                         <option value="auto">Auto-balance ({onlineNodeList.length} nodes)</option>
                         {onlineNodeList.map((n) => (
                           <option key={n.id} value={n.id}>
                             {n.account_email || n.name} ({formatBytes(n.drive_free_bytes ?? n.available_capacity)} free)
                           </option>
                         ))}
-                      </select>
-                      <div className="text-[10px] text-gray-500 mt-0.5">Capacity-aware placement</div>
-                    </>
-                  )}
+                      </>
+                    )}
+                  </select>
+                  <div className="text-[10px] text-gray-500 mt-0.5">
+                    {onlineNodeList.length <= 1 ? "Only one node connected" : "Capacity-aware placement"}
+                  </div>
                 </div>
               </div>
             )}

@@ -152,7 +152,7 @@ export function StorageBreakdownCards({
                         {n.account_email || n.name}
                       </span>
                       <span className="font-mono text-indigo-700 font-medium">
-                        {formatBytes(n.pool_used_bytes ?? 0)} ({n.chunks_count ?? 0} chunks)
+                        {`${formatBytes(n.pool_used_bytes ?? 0)} (${n.chunks_count ?? 0} chunks)`}
                       </span>
                     </div>
                   ))}

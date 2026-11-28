@@ -499,7 +499,7 @@ function FileManagerContent() {
                 </Link>
                 <div className="flex items-center justify-between text-xs text-gray-400 mt-1">
                   <span>{formatBytes(file.size)}</span>
-                  <span>{file.total_chunks} chunks</span>
+                  <span>{`${file.total_chunks} ${file.total_chunks === 1 ? "chunk" : "chunks"}`}</span>
                 </div>
               </div>
               <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">

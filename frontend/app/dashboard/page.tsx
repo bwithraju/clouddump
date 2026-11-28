@@ -672,7 +672,7 @@ export default function DashboardPage() {
                             {file.status}
                           </Badge>
                           <span className="text-xs text-gray-400 font-mono">
-                            {file.total_chunks} {file.total_chunks === 1 ? "chunk" : "chunks"}
+                            {`${file.total_chunks} ${file.total_chunks === 1 ? "chunk" : "chunks"}`}
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
@@ -765,7 +765,7 @@ export default function DashboardPage() {
                   </Link>
                   <div className="flex items-center justify-between text-xs text-gray-400 mt-1">
                     <span>{formatBytes(file.size)}</span>
-                    <span>{file.total_chunks} chunks</span>
+                    <span>{`${file.total_chunks} ${file.total_chunks === 1 ? "chunk" : "chunks"}`}</span>
                   </div>
                 </div>
                 <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">

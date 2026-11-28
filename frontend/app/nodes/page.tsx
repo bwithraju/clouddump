@@ -360,7 +360,7 @@ export default function StorageNodesPage() {
                         <div className="text-[10px] text-gray-400 uppercase font-semibold">Stored Chunks</div>
                         <div className="font-semibold text-slate-900 flex items-center gap-1 mt-0.5">
                           <Layers className="h-3.5 w-3.5 text-indigo-600" />
-                          {node.chunks_count ?? 0} chunks
+                          {`${node.chunks_count ?? 0} ${(node.chunks_count ?? 0) === 1 ? "chunk" : "chunks"}`}
                         </div>
                       </div>
                       <div>
