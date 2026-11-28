@@ -29,10 +29,14 @@ import {
   ShieldAlert,
   Sparkles,
   Plus,
+  Pin,
+  X,
+  RotateCcw,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePoolStats } from "@/hooks/use-nodes";
 import { useFiles } from "@/hooks/use-files";
+import { useQuickAccess, usePinQuickAccess, useUnpinQuickAccess } from "@/hooks/use-quick-access";
 import { useSystemActivity, useUploadSessions } from "@/hooks/use-system";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +51,9 @@ export default function DashboardPage() {
   const queryClient = useQueryClient();
   const { data: stats, isLoading: statsLoading, refetch: refetchStats } = usePoolStats();
   const { data: files, isLoading: filesLoading } = useFiles();
+  const { data: quickAccess, isLoading: quickAccessLoading } = useQuickAccess();
+  const pinMutation = usePinQuickAccess();
+  const unpinMutation = useUnpinQuickAccess();
   const { data: activity, isLoading: activityLoading, refetch: refetchActivity } = useSystemActivity();
   const { data: uploadSessions } = useUploadSessions();
 
@@ -54,6 +61,28 @@ export default function DashboardPage() {
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectedFileIds, setSelectedFileIds] = useState<Record<string, boolean>>({});
+  const [undoToast, setUndoToast] = useState<{ fileId: string; filename: string } | null>(null);
+  const undoTimerRef = useState<{ current: ReturnType<typeof setTimeout> | null }>({ current: null })[0];
+
+  const handleRemoveFromQuickAccess = (fileId: string, filename: string) => {
+    unpinMutation.mutate(fileId);
+    setUndoToast({ fileId, filename });
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+    }
+    undoTimerRef.current = setTimeout(() => {
+      setUndoToast(null);
+    }, 5000);
+  };
+
+  const handleUndoRemove = () => {
+    if (!undoToast) return;
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+    }
+    pinMutation.mutate(undoToast.fileId);
+    setUndoToast(null);
+  };
 
   const totalCapacity = stats?.total_capacity || activity?.pool_stats?.total_capacity || 0;
   const usedCapacity = stats?.used_capacity || activity?.pool_stats?.used_capacity || 0;
@@ -245,10 +274,119 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* 4. "Quick access" Section (4 Cards Matching BacCloud Reference) */}
+      {/* 4. "Quick access" Section (User-Pinned Files Only) */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-900">Quick access</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-bold text-slate-900">Quick access</h2>
+            {quickAccess?.files && quickAccess.files.length > 0 && (
+              <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-100">
+                {quickAccess.files.length} pinned
+              </span>
+            )}
+          </div>
+          <Link
+            href="/files"
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+          >
+            Manage in My Files →
+          </Link>
+        </div>
+
+        {/* 5-second Undo Toast */}
+        {undoToast && (
+          <div className="rounded-xl border border-slate-200 bg-slate-900 text-white px-4 py-2.5 text-xs flex items-center justify-between gap-3 shadow-md">
+            <span className="truncate">
+              Removed <strong className="font-semibold">{undoToast.filename}</strong> from Quick Access (file remains in My Files).
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleUndoRemove}
+                className="inline-flex items-center gap-1 rounded-md bg-indigo-500 hover:bg-indigo-400 px-2.5 py-1 text-xs font-semibold text-white transition-colors cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={() => setUndoToast(null)}
+                className="rounded p-1 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                aria-label="Dismiss notification"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {quickAccessLoading ? (
+          <div className="rounded-xl border border-gray-200/80 bg-white p-6 text-center text-xs text-gray-400">
+            Loading Quick Access…
+          </div>
+        ) : !quickAccess?.files || quickAccess.files.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-gray-200 bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gray-50 border border-gray-100 text-gray-400">
+                <Pin className="h-5 w-5" />
+              </div>
+              <p className="text-xs text-gray-600 font-medium">
+                No files in Quick Access — pin a file from My Files to add it here
+              </p>
+            </div>
+            <Link
+              href="/files"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-gray-50 transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              Browse My Files →
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {quickAccess.files.map((file) => (
+              <div
+                key={file.id}
+                className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gray-50 border border-gray-100 shrink-0">
+                    {getFileIcon(file.filename)}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <DownloadButton file={file} compact className="h-7 px-2" />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveFromQuickAccess(file.id, file.filename)}
+                      className="rounded-lg p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                      title="Remove from Quick Access"
+                      aria-label={`Remove ${file.filename} from Quick Access`}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <Link
+                    href={`/files/${file.id}`}
+                    className="font-semibold text-sm text-slate-900 hover:text-indigo-600 truncate block"
+                    title={file.filename}
+                  >
+                    {file.filename}
+                  </Link>
+                  <div className="text-xs text-gray-400 mt-0.5">
+                    {formatBytes(file.size)} • {file.total_chunks} {file.total_chunks === 1 ? "chunk" : "chunks"}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 4b. Storage Nodes & Shortcuts */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-900">Storage nodes</h2>
           <Link
             href="/nodes"
             className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
@@ -364,39 +502,6 @@ export default function DashboardPage() {
                     <div className="text-xs text-gray-400 mt-0.5">Distributed chunk upload</div>
                   </div>
                 </Link>
-              );
-            }
-
-            // 4. If room, add Recent File or All Files shortcut
-            if (cards.length < 4) {
-              cards.push(
-                <div
-                  key="recent-file"
-                  className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs hover:border-gray-300 hover:shadow-sm transition-all flex flex-col justify-between group"
-                >
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600 group-hover:scale-105 transition-transform">
-                      <FileText className="h-5 w-5 text-amber-600" />
-                    </div>
-                    <Link
-                      href="/files"
-                      className="text-gray-400 hover:text-slate-700 p-1"
-                      title="View files"
-                    >
-                      <MoreVertical className="h-4 w-4" />
-                    </Link>
-                  </div>
-                  <div>
-                    <div className="font-semibold text-sm text-slate-900 truncate">
-                      {recentFiles[0]?.filename || "All Documents"}
-                    </div>
-                    <div className="text-xs text-gray-400 mt-0.5">
-                      {recentFiles[0]
-                        ? `${formatBytes(recentFiles[0].size)} • ${recentFiles[0].total_chunks} chunks`
-                        : "Browse distributed storage"}
-                    </div>
-                  </div>
-                </div>
               );
             }
 

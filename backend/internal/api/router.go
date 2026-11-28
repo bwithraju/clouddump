@@ -164,6 +164,9 @@ func NewRouter(configs ...RouterConfig) http.Handler {
 			mux.HandleFunc("GET /api/files/{id}/status", wrapAuth(fh.GetStatus))
 			mux.HandleFunc("GET /api/files/{id}/download", wrapAuth(fh.Download))
 			mux.HandleFunc("DELETE /api/files/{id}", wrapAuth(fh.Delete))
+			mux.HandleFunc("GET /api/quick-access", wrapAuth(fh.ListQuickAccess))
+			mux.HandleFunc("POST /api/quick-access/{id}", wrapAuth(fh.PinQuickAccess))
+			mux.HandleFunc("DELETE /api/quick-access/{id}", wrapAuth(fh.UnpinQuickAccess))
 		}
 
 		// Register node endpoints if NodesHandler is provided

@@ -25,7 +25,15 @@ type Repository interface {
 	OAuthTokens() OAuthTokenRepository
 	UploadSessions() UploadSessionRepository
 	Sessions() SessionRepository
+	QuickAccess() QuickAccessRepository
 	Ping(ctx context.Context) error
+}
+
+// QuickAccessRepository interface for user-pinned Quick Access files.
+type QuickAccessRepository interface {
+	PinFile(ctx context.Context, userID, fileID string) error
+	UnpinFile(ctx context.Context, userID, fileID string) error
+	ListPinnedFileIDs(ctx context.Context, userID string) ([]string, error)
 }
 
 // SessionRepository interface for persistent user sessions.
@@ -130,6 +138,10 @@ func (r *PostgresRepository) UploadSessions() UploadSessionRepository {
 
 func (r *PostgresRepository) Sessions() SessionRepository {
 	return &postgresSessionRepo{db: r.db}
+}
+
+func (r *PostgresRepository) QuickAccess() QuickAccessRepository {
+	return &postgresQuickAccessRepo{db: r.db}
 }
 
 func (r *PostgresRepository) Ping(ctx context.Context) error {
@@ -790,6 +802,7 @@ type MemoryRepository struct {
 	oauthTokens    map[string]*OAuthTokenRecord
 	uploadSessions map[string]*UploadSessionRecord
 	sessions       map[string]*SessionRecord
+	quickAccess    map[string]map[string]time.Time
 	mu             sync.RWMutex
 }
 
@@ -803,6 +816,7 @@ func NewMemoryRepository() *MemoryRepository {
 		oauthTokens:    make(map[string]*OAuthTokenRecord),
 		uploadSessions: make(map[string]*UploadSessionRecord),
 		sessions:       make(map[string]*SessionRecord),
+		quickAccess:    make(map[string]map[string]time.Time),
 	}
 }
 
@@ -832,6 +846,10 @@ func (m *MemoryRepository) UploadSessions() UploadSessionRepository {
 
 func (m *MemoryRepository) Sessions() SessionRepository {
 	return &memSessionRepo{repo: m}
+}
+
+func (m *MemoryRepository) QuickAccess() QuickAccessRepository {
+	return &memQuickAccessRepo{repo: m}
 }
 
 func (m *MemoryRepository) Ping(ctx context.Context) error {
@@ -1359,4 +1377,94 @@ func (r *memSessionRepo) DeleteExpiredSessions(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+type postgresQuickAccessRepo struct{ db *sql.DB }
+
+func (r *postgresQuickAccessRepo) PinFile(ctx context.Context, userID, fileID string) error {
+	query := `
+		INSERT INTO quick_access_items (user_id, file_id, pinned_at)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (user_id, file_id) DO UPDATE SET pinned_at = EXCLUDED.pinned_at
+	`
+	_, err := r.db.ExecContext(ctx, query, userID, fileID, time.Now().UTC())
+	return err
+}
+
+func (r *postgresQuickAccessRepo) UnpinFile(ctx context.Context, userID, fileID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM quick_access_items WHERE user_id = $1 AND file_id = $2`, userID, fileID)
+	return err
+}
+
+func (r *postgresQuickAccessRepo) ListPinnedFileIDs(ctx context.Context, userID string) ([]string, error) {
+	query := `
+		SELECT q.file_id
+		FROM quick_access_items q
+		JOIN files f ON f.id = q.file_id
+		WHERE q.user_id = $1 AND f.status != 'DELETED'
+		ORDER BY q.pinned_at DESC
+	`
+	rows, err := r.db.QueryContext(ctx, query, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+type memQuickAccessRepo struct{ repo *MemoryRepository }
+
+func (r *memQuickAccessRepo) PinFile(ctx context.Context, userID, fileID string) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	if r.repo.quickAccess[userID] == nil {
+		r.repo.quickAccess[userID] = make(map[string]time.Time)
+	}
+	r.repo.quickAccess[userID][fileID] = time.Now().UTC()
+	return nil
+}
+
+func (r *memQuickAccessRepo) UnpinFile(ctx context.Context, userID, fileID string) error {
+	r.repo.mu.Lock()
+	defer r.repo.mu.Unlock()
+	if r.repo.quickAccess[userID] != nil {
+		delete(r.repo.quickAccess[userID], fileID)
+	}
+	return nil
+}
+
+func (r *memQuickAccessRepo) ListPinnedFileIDs(ctx context.Context, userID string) ([]string, error) {
+	r.repo.mu.RLock()
+	defer r.repo.mu.RUnlock()
+	userMap := r.repo.quickAccess[userID]
+	if len(userMap) == 0 {
+		return nil, nil
+	}
+	type pair struct {
+		id string
+		ts time.Time
+	}
+	var pairs []pair
+	for fid, ts := range userMap {
+		if f, ok := r.repo.files[fid]; ok && f.Status != "DELETED" {
+			pairs = append(pairs, pair{id: fid, ts: ts})
+		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		return pairs[i].ts.After(pairs[j].ts)
+	})
+	ids := make([]string, len(pairs))
+	for i, p := range pairs {
+		ids[i] = p.id
+	}
+	return ids, nil
 }

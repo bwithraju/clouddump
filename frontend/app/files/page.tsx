@@ -24,9 +24,11 @@ import {
   Cloud,
   CloudOff,
   Plus,
+  Pin,
 } from "lucide-react";
 import { useFiles, useDeleteFile } from "@/hooks/use-files";
 import { usePoolStats } from "@/hooks/use-nodes";
+import { useQuickAccess, usePinQuickAccess, useUnpinQuickAccess } from "@/hooks/use-quick-access";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
@@ -40,7 +42,26 @@ function FileManagerContent() {
 
   const { data: files, isLoading, isError, refetch } = useFiles();
   const { data: poolStats, isLoading: poolLoading } = usePoolStats();
+  const { data: quickAccess } = useQuickAccess();
+  const pinMutation = usePinQuickAccess();
+  const unpinMutation = useUnpinQuickAccess();
   const deleteMutation = useDeleteFile();
+
+  const pinnedIds = React.useMemo(
+    () => new Set(quickAccess?.file_ids || []),
+    [quickAccess]
+  );
+
+  const toggleQuickAccess = (fileId: string, filename: string) => {
+    if (pinnedIds.has(fileId)) {
+      unpinMutation.mutate(fileId);
+      setSuccessMsg(`Removed "${filename}" from Quick Access.`);
+    } else {
+      pinMutation.mutate(fileId);
+      setSuccessMsg(`Pinned "${filename}" to Quick Access.`);
+    }
+    setTimeout(() => setSuccessMsg(null), 3500);
+  };
 
   const onlineNodes = poolStats?.online_nodes ?? 0;
   const hasOnlineNodes = !poolLoading && onlineNodes > 0;
@@ -336,6 +357,24 @@ function FileManagerContent() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={file.status === "DELETING"}
+                        onClick={() => toggleQuickAccess(file.id, file.filename)}
+                        title={
+                          pinnedIds.has(file.id)
+                            ? "Remove from Quick Access"
+                            : "Pin to Quick Access"
+                        }
+                        className={`h-8 w-8 ${
+                          pinnedIds.has(file.id)
+                            ? "text-indigo-600 bg-indigo-50 hover:bg-indigo-100"
+                            : "text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
+                        }`}
+                      >
+                        <Pin className={`h-4 w-4 ${pinnedIds.has(file.id) ? "fill-indigo-600" : ""}`} />
+                      </Button>
                       <DownloadButton file={file} compact />
                       <Link
                         href={`/files/${file.id}`}
@@ -428,6 +467,24 @@ function FileManagerContent() {
               <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">
                 <span className="text-[11px] text-gray-400">{formatDate(file.created_at)}</span>
                 <div className="flex items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    disabled={file.status === "DELETING"}
+                    onClick={() => toggleQuickAccess(file.id, file.filename)}
+                    title={
+                      pinnedIds.has(file.id)
+                        ? "Remove from Quick Access"
+                        : "Pin to Quick Access"
+                    }
+                    className={`h-7 w-7 ${
+                      pinnedIds.has(file.id)
+                        ? "text-indigo-600 bg-indigo-50 hover:bg-indigo-100"
+                        : "text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
+                    }`}
+                  >
+                    <Pin className={`h-3.5 w-3.5 ${pinnedIds.has(file.id) ? "fill-indigo-600" : ""}`} />
+                  </Button>
                   <DownloadButton file={file} compact className="h-7 px-2" />
                   <Button
                     variant="ghost"

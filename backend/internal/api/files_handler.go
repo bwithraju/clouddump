@@ -613,3 +613,129 @@ func sanitizeID(name string) string {
 	}
 	return res
 }
+
+// ListQuickAccess handles GET /api/quick-access.
+func (h *FileHandler) ListQuickAccess(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	userID := auth.GetEffectiveUserID(r)
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+
+	ctx := r.Context()
+	ids, err := h.repo.QuickAccess().ListPinnedFileIDs(ctx, userID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to list quick access: %v", err), http.StatusInternalServerError)
+		return
+	}
+	if ids == nil {
+		ids = []string{}
+	}
+
+	files := make([]*database.FileRecord, 0, len(ids))
+	for _, fid := range ids {
+		if f, err := h.repo.Files().GetFile(ctx, fid); err == nil && f != nil && f.Status != string(chunks.FileStatusDeleted) {
+			if f.UserID == "" || f.UserID == userID {
+				files = append(files, f)
+			}
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"file_ids": ids,
+		"files":    files,
+	})
+}
+
+// PinQuickAccess handles POST /api/quick-access/{id}.
+func (h *FileHandler) PinQuickAccess(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	fileID := r.PathValue("id")
+	if fileID == "" {
+		http.Error(w, "missing file id", http.StatusBadRequest)
+		return
+	}
+
+	userID := auth.GetEffectiveUserID(r)
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+
+	ctx := r.Context()
+	file, err := h.repo.Files().GetFile(ctx, fileID)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			http.Error(w, "file not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, fmt.Sprintf("database error: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	if file.Status == string(chunks.FileStatusDeleted) {
+		http.Error(w, "file not found", http.StatusNotFound)
+		return
+	}
+
+	if file.UserID != "" && file.UserID != userID {
+		http.Error(w, "forbidden: access denied", http.StatusForbidden)
+		return
+	}
+
+	if err := h.repo.QuickAccess().PinFile(ctx, userID, fileID); err != nil {
+		http.Error(w, fmt.Sprintf("failed to pin file: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":  "pinned",
+		"file_id": fileID,
+	})
+}
+
+// UnpinQuickAccess handles DELETE /api/quick-access/{id}.
+// Removes the file from Quick Access only; never deletes the file, chunks, or Drive data.
+func (h *FileHandler) UnpinQuickAccess(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	fileID := r.PathValue("id")
+	if fileID == "" {
+		http.Error(w, "missing file id", http.StatusBadRequest)
+		return
+	}
+
+	userID := auth.GetEffectiveUserID(r)
+	if userID == "" {
+		http.Error(w, "unauthorized: authentication required", http.StatusUnauthorized)
+		return
+	}
+
+	if err := h.repo.QuickAccess().UnpinFile(r.Context(), userID, fileID); err != nil {
+		http.Error(w, fmt.Sprintf("failed to remove from quick access: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":  "unpinned",
+		"file_id": fileID,
+	})
+}

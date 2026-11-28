@@ -954,3 +954,44 @@ export function uploadFile(
     xhr.send(file);
   });
 }
+
+// Quick Access APIs
+export interface QuickAccessResponse {
+  file_ids: string[];
+  files: FileRecord[];
+}
+
+export async function fetchQuickAccess(): Promise<QuickAccessResponse> {
+  const res = await fetch(`${API_BASE_URL}/quick-access`, {
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch quick access: HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function pinToQuickAccess(fileId: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/quick-access/${encodeURIComponent(fileId)}`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(errText || `Failed to pin file to Quick Access: HTTP ${res.status}`);
+  }
+}
+
+export async function unpinFromQuickAccess(fileId: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/quick-access/${encodeURIComponent(fileId)}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(errText || `Failed to remove file from Quick Access: HTTP ${res.status}`);
+  }
+}

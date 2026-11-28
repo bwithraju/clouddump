@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,5 +80,85 @@ func TestOAuthState_RejectsForgedAndUnsignedState(t *testing.T) {
 	uid, ok := auth.VerifyOAuthState(signed)
 	if !ok || uid != "usr_legit" {
 		t.Errorf("expected valid signed state to verify usr_legit, got ok=%v uid=%s", ok, uid)
+	}
+}
+
+func TestQuickAccess_PinUnpinDoesNotDeleteFile(t *testing.T) {
+	env := setupAuthTestEnv(t)
+	defer cleanupAuthTestEnv(env)
+
+	cookie := helperRegisterAndLogin(t, env.router, "qa@example.com", "password123", "QA User")
+
+	// 1. Upload a file
+	payload := []byte("hello quick access world")
+	upReq := httptest.NewRequest(http.MethodPost, "/api/files/upload", bytes.NewReader(payload))
+	upReq.Header.Set("X-Filename", "important_notes.txt")
+	upReq.Header.Set("X-File-Size", "24")
+	upReq.AddCookie(cookie)
+	upRec := httptest.NewRecorder()
+	env.router.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusCreated {
+		t.Fatalf("upload failed: %d - %s", upRec.Code, upRec.Body.String())
+	}
+
+	var uploaded struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(upRec.Body).Decode(&uploaded)
+
+	// 2. Verify Quick Access is empty by default (does NOT auto-add last uploaded file)
+	listReq1 := httptest.NewRequest(http.MethodGet, "/api/quick-access", nil)
+	listReq1.AddCookie(cookie)
+	listRec1 := httptest.NewRecorder()
+	env.router.ServeHTTP(listRec1, listReq1)
+	if listRec1.Code != http.StatusOK {
+		t.Fatalf("list quick access failed: %d", listRec1.Code)
+	}
+	var qaResp1 struct {
+		FileIDs []string `json:"file_ids"`
+	}
+	_ = json.NewDecoder(listRec1.Body).Decode(&qaResp1)
+	if len(qaResp1.FileIDs) != 0 {
+		t.Fatalf("expected quick access to be empty by default, got %v", qaResp1.FileIDs)
+	}
+
+	// 3. Pin the file to Quick Access
+	pinReq := httptest.NewRequest(http.MethodPost, "/api/quick-access/"+uploaded.ID, nil)
+	pinReq.AddCookie(cookie)
+	pinRec := httptest.NewRecorder()
+	env.router.ServeHTTP(pinRec, pinReq)
+	if pinRec.Code != http.StatusOK {
+		t.Fatalf("pin failed: %d - %s", pinRec.Code, pinRec.Body.String())
+	}
+
+	// 4. Unpin from Quick Access
+	unpinReq := httptest.NewRequest(http.MethodDelete, "/api/quick-access/"+uploaded.ID, nil)
+	unpinReq.AddCookie(cookie)
+	unpinRec := httptest.NewRecorder()
+	env.router.ServeHTTP(unpinRec, unpinReq)
+	if unpinRec.Code != http.StatusOK {
+		t.Fatalf("unpin failed: %d - %s", unpinRec.Code, unpinRec.Body.String())
+	}
+
+	// 5. Verify Quick Access is empty again
+	listReq2 := httptest.NewRequest(http.MethodGet, "/api/quick-access", nil)
+	listReq2.AddCookie(cookie)
+	listRec2 := httptest.NewRecorder()
+	env.router.ServeHTTP(listRec2, listReq2)
+	var qaResp2 struct {
+		FileIDs []string `json:"file_ids"`
+	}
+	_ = json.NewDecoder(listRec2.Body).Decode(&qaResp2)
+	if len(qaResp2.FileIDs) != 0 {
+		t.Fatalf("expected quick access empty after unpin, got %v", qaResp2.FileIDs)
+	}
+
+	// 6. Verify actual file is STILL present and downloadable in /api/files
+	dlReq := httptest.NewRequest(http.MethodGet, "/api/files/"+uploaded.ID+"/download", nil)
+	dlReq.AddCookie(cookie)
+	dlRec := httptest.NewRecorder()
+	env.router.ServeHTTP(dlRec, dlReq)
+	if dlRec.Code != http.StatusOK || dlRec.Body.String() != "hello quick access world" {
+		t.Fatalf("expected file to remain intact and downloadable, got code=%d body=%q", dlRec.Code, dlRec.Body.String())
 	}
 }
