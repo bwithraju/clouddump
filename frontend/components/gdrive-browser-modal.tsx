@@ -35,29 +35,50 @@ interface GDriveBrowserModalProps {
 export function GDriveBrowserModal({ isOpen, onClose, nodeId, accountEmail }: GDriveBrowserModalProps) {
   const queryClient = useQueryClient();
   const [files, setFiles] = React.useState<DriveFileItem[]>([]);
+  const [nextPageToken, setNextPageToken] = React.useState<string | null>(null);
   const [isLoading, setIsLoading] = React.useState(false);
+  const [isLoadingMore, setIsLoadingMore] = React.useState(false);
+  const [showInternalChunks, setShowInternalChunks] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [importingId, setImportingId] = React.useState<string | null>(null);
   const [importedFiles, setImportedFiles] = React.useState<Record<string, string>>({});
   const [mounted, setMounted] = React.useState(false);
 
+  const isInternalChunk = React.useCallback(
+    (name: string) => name.startsWith("chk_"),
+    []
+  );
+
   React.useEffect(() => {
     setMounted(true);
   }, []);
 
-  const loadFiles = React.useCallback(async (query: string = "") => {
-    setIsLoading(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetchGoogleDriveFiles(query.trim() || undefined, undefined, nodeId);
-      setFiles(res.files || []);
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to load files from Google Drive.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [nodeId]);
+  const loadFiles = React.useCallback(
+    async (query: string = "", pageToken?: string, append: boolean = false) => {
+      if (append) {
+        setIsLoadingMore(true);
+      } else {
+        setIsLoading(true);
+      }
+      setErrorMsg(null);
+      try {
+        const res = await fetchGoogleDriveFiles(
+          query.trim() || undefined,
+          pageToken || undefined,
+          nodeId
+        );
+        setFiles((prev) => (append ? [...prev, ...(res.files || [])] : res.files || []));
+        setNextPageToken(res.next_page_token || null);
+      } catch (err: any) {
+        setErrorMsg(err.message || "Failed to load files from Google Drive.");
+      } finally {
+        setIsLoading(false);
+        setIsLoadingMore(false);
+      }
+    },
+    [nodeId]
+  );
 
   React.useEffect(() => {
     if (isOpen) {
@@ -83,6 +104,10 @@ export function GDriveBrowserModal({ isOpen, onClose, nodeId, accountEmail }: GD
   };
 
   const handleImport = async (file: DriveFileItem) => {
+    if (isInternalChunk(file.name)) {
+      setErrorMsg(`"${file.name}" is an internal CloudDump chunk and cannot be imported.`);
+      return;
+    }
     setImportingId(file.id);
     setErrorMsg(null);
     try {
@@ -158,32 +183,49 @@ export function GDriveBrowserModal({ isOpen, onClose, nodeId, accountEmail }: GD
           </div>
 
           {/* Search Bar & Controls */}
-          <div className="p-4 border-b border-gray-100 bg-white flex items-center gap-2">
-            <form onSubmit={handleSearchSubmit} className="flex-1 relative flex items-center">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-              <input
-                type="text"
-                placeholder="Search files in Google Drive by name..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-lg border border-gray-200 bg-gray-50/70 pl-9 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-gray-400 focus:bg-white focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 transition-all"
-              />
-            </form>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => loadFiles(searchQuery)}
-              disabled={isLoading}
-              variant="outline"
-              className="h-8 px-3 text-xs flex items-center gap-1.5 border-gray-200 text-slate-700"
-            >
-              {isLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Refresh
-            </Button>
+          <div className="p-4 border-b border-gray-100 bg-white space-y-2.5">
+            <div className="flex items-center gap-2">
+              <form onSubmit={handleSearchSubmit} className="flex-1 relative flex items-center">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+                <input
+                  type="text"
+                  placeholder="Search files in Google Drive by name..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full rounded-lg border border-gray-200 bg-gray-50/70 pl-9 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-gray-400 focus:bg-white focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 transition-all"
+                />
+              </form>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => loadFiles(searchQuery)}
+                disabled={isLoading}
+                variant="outline"
+                className="h-8 px-3 text-xs flex items-center gap-1.5 border-gray-200 text-slate-700"
+              >
+                {isLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                Refresh
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500">
+              <span>
+                Internal CloudDump chunk files (<code className="font-mono text-slate-700">chk_*</code>) are hidden by default to prevent re-importing raw chunks.
+              </span>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={showInternalChunks}
+                  onChange={(e) => setShowInternalChunks(e.target.checked)}
+                  className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Show internal chunks (read-only)</span>
+              </label>
+            </div>
           </div>
 
           {/* Alerts */}
@@ -201,30 +243,53 @@ export function GDriveBrowserModal({ isOpen, onClose, nodeId, accountEmail }: GD
                 <Loader2 className="mx-auto h-6 w-6 text-indigo-600 animate-spin" />
                 <div>Fetching files from Google Drive...</div>
               </div>
-            ) : files.length === 0 ? (
-              <div className="py-16 text-center space-y-2 text-xs text-gray-400">
-                <Cloud className="mx-auto h-8 w-8 text-gray-300" />
-                <div className="font-medium text-slate-700">No files found</div>
-                <p className="text-gray-400">
-                  {searchQuery ? "Try another search term" : "Your Google Drive root is empty or has no accessible files."}
-                </p>
-              </div>
-            ) : (
-              files.map((file) => {
+            ) : (() => {
+              const hiddenChunksCount = files.filter((f) => isInternalChunk(f.name)).length;
+              const visibleFiles = showInternalChunks
+                ? files
+                : files.filter((f) => !isInternalChunk(f.name));
+
+              if (visibleFiles.length === 0) {
+                return (
+                  <div className="py-16 text-center space-y-2 text-xs text-gray-400">
+                    <Cloud className="mx-auto h-8 w-8 text-gray-300" />
+                    <div className="font-medium text-slate-700">No importable user files found</div>
+                    <p className="text-gray-400">
+                      {hiddenChunksCount > 0
+                        ? `${hiddenChunksCount} internal chunk file(s) hidden on this page.`
+                        : searchQuery
+                        ? "Try another search term"
+                        : "Your Google Drive root has no accessible user files."}
+                    </p>
+                  </div>
+                );
+              }
+
+              return visibleFiles.map((file) => {
                 const isImporting = importingId === file.id;
                 const importedId = importedFiles[file.id];
+                const isChunkFile = isInternalChunk(file.name);
 
                 return (
                   <div
                     key={file.id}
-                    className="flex items-center justify-between p-3 rounded-lg hover:bg-gray-50/80 transition-colors text-xs"
+                    className={`flex items-center justify-between p-3 rounded-lg transition-colors text-xs ${
+                      isChunkFile ? "bg-amber-50/40" : "hover:bg-gray-50/80"
+                    }`}
                   >
                     <div className="flex items-center gap-3 min-w-0 pr-4">
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gray-50 border border-gray-100">
                         {getFileIcon(file.mime_type)}
                       </div>
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-900 truncate text-xs">{file.name}</div>
+                        <div className="font-semibold text-slate-900 truncate text-xs flex items-center gap-2">
+                          <span className="truncate">{file.name}</span>
+                          {isChunkFile && (
+                            <Badge variant="outline" className="text-[9px] py-0 px-1.5 border-amber-300 bg-amber-50 text-amber-800 shrink-0">
+                              Internal chunk — do not import
+                            </Badge>
+                          )}
+                        </div>
                         <div className="text-[11px] text-gray-400 flex items-center gap-2 mt-0.5">
                           <span>{formatBytes(file.size)}</span>
                           <span>•</span>
@@ -239,7 +304,17 @@ export function GDriveBrowserModal({ isOpen, onClose, nodeId, accountEmail }: GD
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {importedId ? (
+                      {isChunkFile ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled
+                          title="Internal CloudDump chunk — cannot be imported"
+                          className="h-7 px-3 text-[11px] border-amber-200 bg-amber-50 text-amber-700 opacity-80 cursor-not-allowed"
+                        >
+                          Internal chunk
+                        </Button>
+                      ) : importedId ? (
                         <div className="flex items-center gap-1.5">
                           <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
                             <CheckCircle2 className="h-3.5 w-3.5" />
@@ -276,13 +351,34 @@ export function GDriveBrowserModal({ isOpen, onClose, nodeId, accountEmail }: GD
                     </div>
                   </div>
                 );
-              })
-            )}
+              });
+            })()}
           </div>
 
           {/* Footer */}
-          <div className="p-3.5 border-t border-gray-100 bg-gray-50/60 flex items-center justify-between text-xs text-gray-500">
-            <span>{files.length} file{files.length === 1 ? "" : "s"} found</span>
+          <div className="p-3.5 border-t border-gray-100 bg-gray-50/60 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
+            <div className="flex items-center gap-2">
+              <span>
+                {showInternalChunks
+                  ? `${files.length} item${files.length === 1 ? "" : "s"} loaded`
+                  : `${files.filter((f) => !isInternalChunk(f.name)).length} user file${
+                      files.filter((f) => !isInternalChunk(f.name)).length === 1 ? "" : "s"
+                    } shown`}
+                {nextPageToken ? " (capped at 50 per page)" : ""}
+              </span>
+              {nextPageToken && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isLoadingMore}
+                  onClick={() => loadFiles(searchQuery, nextPageToken, true)}
+                  className="h-6 px-2.5 text-[11px]"
+                >
+                  {isLoadingMore ? "Loading..." : "Load next 50"}
+                </Button>
+              )}
+            </div>
             <Button variant="ghost" size="sm" onClick={onClose} className="h-7 px-3 text-xs">
               Close
             </Button>
