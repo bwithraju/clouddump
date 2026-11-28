@@ -26,6 +26,7 @@ import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBytes, formatDate } from "@/lib/utils";
 import { GDriveBrowserModal } from "@/components/gdrive-browser-modal";
+import { StorageBreakdownCards } from "@/components/storage-breakdown";
 import {
   fetchGoogleAuthURL,
   disconnectNode,
@@ -210,35 +211,8 @@ export default function StorageNodesPage() {
         </div>
       )}
 
-      {/* Aggregate Pool Overview Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs space-y-1">
-          <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Total Drive Capacity</div>
-          <div className="text-xl font-bold text-slate-900">{formatBytes(totalCap)}</div>
-          <div className="text-xs text-gray-400">Combined pool quota</div>
-        </div>
-
-        <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs space-y-1">
-          <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Used Capacity</div>
-          <div className="text-xl font-bold text-indigo-600">{formatBytes(usedCap)}</div>
-          <div className="text-xs text-gray-400">{usedPct}% of Drive space used</div>
-        </div>
-
-        <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs space-y-1">
-          <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Available Capacity</div>
-          <div className="text-xl font-bold text-emerald-600">{formatBytes(freeCap)}</div>
-          <div className="text-xs text-gray-400">Ready for incoming chunks</div>
-        </div>
-
-        <div className="rounded-xl border border-gray-200/80 bg-white p-4 shadow-xs space-y-1">
-          <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Connected Drives</div>
-          <div className="text-xl font-bold text-slate-900 flex items-center gap-1.5">
-            <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-            {onlineCount} / {totalNodesCount} Active
-          </div>
-          <div className="text-xs text-gray-400">Google Drive accounts</div>
-        </div>
-      </div>
+      {/* Separated Pool Usage vs Personal Drive Usage */}
+      <StorageBreakdownCards stats={stats} isLoading={statsLoading} showFileBreakdownDefault />
 
       {/* Connected Nodes Section */}
       <div className="space-y-4">
@@ -325,18 +299,52 @@ export default function StorageNodesPage() {
                       </Badge>
                     </div>
 
-                    {/* Progress Bar & Storage Stats */}
-                    <div className="space-y-1.5 pt-1">
-                      <div className="flex justify-between text-xs text-gray-600">
-                        <span>Drive Storage Used</span>
-                        <span className="font-semibold text-slate-800">{usagePercent}%</span>
-                      </div>
-                      <Progress value={usagePercent} className="h-2 bg-gray-100" />
-                      <div className="flex justify-between text-[11px] text-gray-500 pt-0.5">
-                        <span>{formatBytes(node.used_capacity)} used</span>
-                        <span className="text-slate-700 font-medium">Total {formatBytes(node.total_capacity)}</span>
-                      </div>
-                    </div>
+                    {/* Separated Pool vs Personal Drive Bars */}
+                    {(() => {
+                      const limit = node.drive_limit_bytes ?? node.total_capacity;
+                      const poolBytes = node.pool_used_bytes ?? 0;
+                      const personalBytes = node.personal_used_bytes ?? 0;
+                      const trashOtherBytes = (node.drive_trash_bytes ?? 0) + (node.drive_other_bytes ?? 0);
+                      const freeBytes = node.drive_free_bytes ?? node.available_capacity;
+                      const poolNodePct = limit > 0 ? Math.min(100, Math.round((poolBytes / limit) * 100)) : 0;
+                      const personalNodePct = limit > 0 ? Math.min(100, Math.round((personalBytes / limit) * 100)) : 0;
+
+                      return (
+                        <div className="space-y-2.5 pt-1">
+                          <div>
+                            <div className="flex justify-between text-[11px] text-indigo-700 font-medium mb-1">
+                              <span>Pool chunks</span>
+                              <span className="font-mono">{formatBytes(poolBytes)} ({poolNodePct}%)</span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-50">
+                              <div
+                                style={{ width: `${poolNodePct}%` }}
+                                className="h-full rounded-full bg-indigo-600"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between text-[11px] text-teal-700 font-medium mb-1">
+                              <span>Personal Drive</span>
+                              <span className="font-mono">{formatBytes(personalBytes)} ({personalNodePct}%)</span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-teal-50">
+                              <div
+                                style={{ width: `${personalNodePct}%` }}
+                                className="h-full rounded-full bg-teal-600"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex justify-between text-[11px] text-gray-500 pt-0.5">
+                            <span>Free: <strong className="text-emerald-700">{formatBytes(freeBytes)}</strong></span>
+                            <span>Trash/Other: {formatBytes(trashOtherBytes)}</span>
+                            <span className="text-slate-700 font-medium">Cap {formatBytes(limit)}</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* Chunks & Heartbeat Meta */}
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-100 text-xs">

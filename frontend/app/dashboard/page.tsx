@@ -46,6 +46,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatBytes, formatDate } from "@/lib/utils";
 import { deleteFile } from "@/lib/api";
 import { DownloadButton } from "@/components/download-button";
+import { StorageBreakdownCards } from "@/components/storage-breakdown";
 
 export default function DashboardPage() {
   const queryClient = useQueryClient();
@@ -224,55 +225,8 @@ export default function DashboardPage() {
         </Link>
       </div>
 
-      {/* 3. Total Storage Hero Utilization (Matching BacCloud Reference) */}
-      <div className="space-y-3">
-        <div className="flex items-baseline justify-between">
-          <div>
-            <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
-              Total Storage
-            </div>
-            <div className="flex items-baseline gap-2 mt-0.5">
-              <span className="text-3xl font-extrabold tracking-tight text-slate-900">
-                {statsLoading ? "..." : formatBytes(usedCapacity)}
-              </span>
-              <span className="text-xs text-gray-500 font-normal">
-                Used from {formatBytes(totalCapacity)}
-              </span>
-            </div>
-          </div>
-          <div className="text-xs text-gray-500 font-medium">
-            <span className="text-indigo-600 font-semibold">{usedPercent}%</span> capacity used
-          </div>
-        </div>
-
-        {/* Multi-segmented Sleek Storage Bar */}
-        <div className="h-3 w-full overflow-hidden rounded-full bg-gray-100 flex p-0.5">
-          {/* Blue / Indigo Primary Segment */}
-          <div
-            style={{ width: `${Math.min(100, usedPercent)}%` }}
-            className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 transition-all duration-500"
-          />
-        </div>
-
-        {/* Legend dots underneath */}
-        <div className="flex flex-wrap items-center gap-5 text-xs text-gray-500 pt-0.5">
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-indigo-600" />
-            <span className="font-medium text-slate-700">Primary Chunks</span>
-            <span className="text-gray-400 font-mono">({formatBytes(usedCapacity)})</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-purple-500" />
-            <span className="font-medium text-slate-700">Online Nodes</span>
-            <span className="text-gray-400 font-mono">({onlineNodes} / {nodeCount})</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
-            <span className="font-medium text-slate-700">Free Headroom</span>
-            <span className="text-gray-400 font-mono">({formatBytes(freeCapacity)})</span>
-          </div>
-        </div>
-      </div>
+      {/* 3. Separated Pool Usage & Personal Drive Usage */}
+      <StorageBreakdownCards stats={stats || activity?.pool_stats} isLoading={statsLoading} />
 
       {/* 4. "Quick access" Section (User-Pinned Files Only) */}
       <div className="space-y-3">

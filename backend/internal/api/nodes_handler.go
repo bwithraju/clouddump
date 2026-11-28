@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 
 	"github.com/bwithraju/clouddump/backend/internal/auth"
 	"github.com/bwithraju/clouddump/backend/internal/database"
+	"github.com/bwithraju/clouddump/backend/internal/providers"
 	"github.com/bwithraju/clouddump/backend/internal/storage"
 )
 
@@ -33,23 +36,7 @@ func (h *NodesHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	userID := auth.GetEffectiveUserID(r)
 	stats := h.storageManager.GetPoolStatsForUser(r.Context(), userID)
-
-	// Populate live chunk counts and account emails from repo
-	if h.repo != nil {
-		for i := range stats.Nodes {
-			if h.repo.Chunks() != nil {
-				chkList, err := h.repo.Chunks().ListChunksByNode(r.Context(), stats.Nodes[i].ID)
-				if err == nil {
-					stats.Nodes[i].ChunksCount = int64(len(chkList))
-				}
-			}
-			if stats.Nodes[i].AccountEmail == "" && h.repo.Nodes() != nil {
-				if dbNode, err := h.repo.Nodes().GetNode(r.Context(), stats.Nodes[i].ID); err == nil && dbNode != nil {
-					stats.Nodes[i].AccountEmail = dbNode.AccountEmail
-				}
-			}
-		}
-	}
+	h.enrichPoolStats(r.Context(), userID, &stats)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -65,26 +52,168 @@ func (h *NodesHandler) Stats(w http.ResponseWriter, r *http.Request) {
 
 	userID := auth.GetEffectiveUserID(r)
 	stats := h.storageManager.GetPoolStatsForUser(r.Context(), userID)
+	h.enrichPoolStats(r.Context(), userID, &stats)
 
-	if h.repo != nil {
-		for i := range stats.Nodes {
-			if h.repo.Chunks() != nil {
-				chkList, err := h.repo.Chunks().ListChunksByNode(r.Context(), stats.Nodes[i].ID)
-				if err == nil {
-					stats.Nodes[i].ChunksCount = int64(len(chkList))
-				}
-			}
-			if stats.Nodes[i].AccountEmail == "" && h.repo.Nodes() != nil {
-				if dbNode, err := h.repo.Nodes().GetNode(r.Context(), stats.Nodes[i].ID); err == nil && dbNode != nil {
-					stats.Nodes[i].AccountEmail = dbNode.AccountEmail
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(stats)
+}
+
+// enrichPoolStats populates separated CloudDump Pool usage, orphaned chunks, per-file breakdown,
+// and Personal Google Drive quota breakdown without merging pool and personal usage into a single figure.
+func (h *NodesHandler) enrichPoolStats(ctx context.Context, userID string, stats *storage.PoolStats) {
+	if stats == nil {
+		return
+	}
+
+	fileMap := make(map[string]*database.FileRecord)
+	fileUsageMap := make(map[string]*storage.FilePoolUsage)
+	if h.repo != nil && h.repo.Files() != nil {
+		if userFiles, err := h.repo.Files().ListFilesByUser(ctx, userID); err == nil {
+			for _, f := range userFiles {
+				if f.Status != "DELETED" {
+					fileMap[f.ID] = f
 				}
 			}
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(stats)
+	var (
+		totalPoolBytes     int64
+		orphanedCount      int64
+		orphanedBytes      int64
+		driveLimitTotal    int64
+		driveUsedTotal     int64
+		personalDriveTotal int64
+		driveTrashTotal    int64
+		driveOtherTotal    int64
+		driveFreeTotal     int64
+	)
+
+	for i := range stats.Nodes {
+		nodeStat := &stats.Nodes[i]
+		var nodePoolBytes int64
+
+		if h.repo != nil {
+			if h.repo.Chunks() != nil {
+				chkList, err := h.repo.Chunks().ListChunksByNode(ctx, nodeStat.ID)
+				if err == nil {
+					nodeStat.ChunksCount = int64(len(chkList))
+					for _, chk := range chkList {
+						nodePoolBytes += chk.Size
+						parentFile, isActiveFile := fileMap[chk.FileID]
+						if !isActiveFile || parentFile.Status == "FAILED" || parentFile.Status == "DELETION_FAILED" {
+							orphanedCount++
+							orphanedBytes += chk.Size
+						} else {
+							fu, exists := fileUsageMap[chk.FileID]
+							if !exists {
+								fu = &storage.FilePoolUsage{
+									FileID:   parentFile.ID,
+									Filename: parentFile.Filename,
+									Status:   parentFile.Status,
+									FileSize: parentFile.Size,
+								}
+								fileUsageMap[chk.FileID] = fu
+							}
+							fu.ChunkBytes += chk.Size
+							fu.ChunkCount++
+						}
+					}
+				}
+			}
+			if nodeStat.AccountEmail == "" && h.repo.Nodes() != nil {
+				if dbNode, err := h.repo.Nodes().GetNode(ctx, nodeStat.ID); err == nil && dbNode != nil {
+					nodeStat.AccountEmail = dbNode.AccountEmail
+				}
+			}
+		}
+
+		nodeStat.PoolUsedBytes = nodePoolBytes
+		totalPoolBytes += nodePoolBytes
+
+		// Query detailed Google Drive quota breakdown (limit, usage, usageInDrive, usageInDriveTrash)
+		var q providers.DriveQuotaDetails
+		gotQuota := false
+		if liveNode, err := h.storageManager.GetNode(nodeStat.ID); err == nil && liveNode != nil {
+			if gProv, ok := liveNode.Provider.(*providers.GoogleDriveProvider); ok && liveNode.IsOnline() {
+				if details, err := gProv.GetQuotaDetails(ctx); err == nil {
+					q = details
+					gotQuota = true
+				}
+			}
+		}
+
+		if !gotQuota {
+			q = providers.DriveQuotaDetails{
+				Limit:        nodeStat.TotalCapacity,
+				Usage:        nodeStat.UsedCapacity,
+				UsageInDrive: nodeStat.UsedCapacity,
+			}
+		}
+
+		inDrive := q.UsageInDrive
+		if inDrive == 0 && q.Usage > 0 {
+			inDrive = q.Usage - q.UsageInDriveTrash
+			if inDrive < 0 {
+				inDrive = 0
+			}
+		}
+
+		poolInDrive := nodePoolBytes
+		if poolInDrive > inDrive {
+			poolInDrive = inDrive
+		}
+		personalBytes := inDrive - poolInDrive
+		if personalBytes < 0 {
+			personalBytes = 0
+		}
+		otherBytes := q.Usage - inDrive - q.UsageInDriveTrash
+		if otherBytes < 0 {
+			otherBytes = 0
+		}
+		freeBytes := q.Limit - q.Usage
+		if freeBytes < 0 {
+			freeBytes = 0
+		}
+
+		nodeStat.DriveLimitBytes = q.Limit
+		nodeStat.DriveUsedBytes = q.Usage
+		nodeStat.PersonalUsedBytes = personalBytes
+		nodeStat.DriveTrashBytes = q.UsageInDriveTrash
+		nodeStat.DriveOtherBytes = otherBytes
+		nodeStat.DriveFreeBytes = freeBytes
+
+		driveLimitTotal += q.Limit
+		driveUsedTotal += q.Usage
+		personalDriveTotal += personalBytes
+		driveTrashTotal += q.UsageInDriveTrash
+		driveOtherTotal += otherBytes
+		driveFreeTotal += freeBytes
+	}
+
+	breakdown := make([]storage.FilePoolUsage, 0, len(fileUsageMap))
+	for _, fu := range fileUsageMap {
+		breakdown = append(breakdown, *fu)
+	}
+	sort.Slice(breakdown, func(i, j int) bool {
+		return breakdown[i].ChunkBytes > breakdown[j].ChunkBytes
+	})
+
+	stats.PoolUsedBytes = totalPoolBytes
+	stats.OrphanedChunksCount = orphanedCount
+	stats.OrphanedBytes = orphanedBytes
+	stats.FileBreakdown = breakdown
+	stats.DriveLimitBytes = driveLimitTotal
+	stats.DriveTotalUsedBytes = driveUsedTotal
+	stats.PersonalDriveBytes = personalDriveTotal
+	stats.DriveTrashBytes = driveTrashTotal
+	stats.DriveOtherBytes = driveOtherTotal
+	stats.DriveFreeBytes = driveFreeTotal
+
+	if driveLimitTotal > 0 {
+		stats.PoolPercent = float64(totalPoolBytes) / float64(driveLimitTotal) * 100.0
+	}
 }
 
 // DisconnectNode handles DELETE /api/nodes/{id} or POST /api/nodes/{id}/disconnect.

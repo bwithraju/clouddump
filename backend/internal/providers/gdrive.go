@@ -47,20 +47,29 @@ type GoogleDriveConfig struct {
 	BaseBackoff    time.Duration
 }
 
+// DriveQuotaDetails exposes the full Google Drive storageQuota breakdown.
+type DriveQuotaDetails struct {
+	Limit             int64 `json:"limit"`
+	Usage             int64 `json:"usage"`
+	UsageInDrive      int64 `json:"usage_in_drive"`
+	UsageInDriveTrash int64 `json:"usage_in_drive_trash"`
+}
+
 // GoogleDriveProvider implements StorageProvider for Google Drive.
 type GoogleDriveProvider struct {
-	client           HTTPClient
-	folderID         string
-	totalCapacity    int64
-	apiBaseURL       string
-	uploadBaseURL    string
-	maxRetries       int
-	baseBackoff      time.Duration
-	simulatedOffline bool
-	cachedQuotaTotal int64
-	cachedQuotaAvail int64
-	quotaCachedAt    time.Time
-	mu               sync.RWMutex
+	client             HTTPClient
+	folderID           string
+	totalCapacity      int64
+	apiBaseURL         string
+	uploadBaseURL      string
+	maxRetries         int
+	baseBackoff        time.Duration
+	simulatedOffline   bool
+	cachedQuotaTotal   int64
+	cachedQuotaAvail   int64
+	cachedQuotaDetails DriveQuotaDetails
+	quotaCachedAt      time.Time
+	mu                 sync.RWMutex
 }
 
 // NewGoogleDriveProvider initializes a new Google Drive StorageProvider.
@@ -354,6 +363,17 @@ func (p *GoogleDriveProvider) HealthCheck(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+// GetQuotaDetails returns the detailed Google Drive storageQuota breakdown.
+func (p *GoogleDriveProvider) GetQuotaDetails(ctx context.Context) (DriveQuotaDetails, error) {
+	if _, _, err := p.getQuota(ctx); err != nil {
+		return DriveQuotaDetails{}, err
+	}
+	p.mu.RLock()
+	details := p.cachedQuotaDetails
+	p.mu.RUnlock()
+	return details, nil
+}
+
 // getQuota queries the about endpoint for storageQuota, using a short TTL cache.
 func (p *GoogleDriveProvider) getQuota(ctx context.Context) (int64, int64, error) {
 	p.mu.RLock()
@@ -367,6 +387,7 @@ func (p *GoogleDriveProvider) getQuota(ctx context.Context) (int64, int64, error
 
 	aboutURL := fmt.Sprintf("%s/about?fields=storageQuota", p.apiBaseURL)
 	var total, avail int64
+	var details DriveQuotaDetails
 
 	err := p.executeWithRetry(ctx, "get-quota", func() (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, aboutURL, nil)
@@ -382,8 +403,10 @@ func (p *GoogleDriveProvider) getQuota(ctx context.Context) (int64, int64, error
 
 		var aboutResp struct {
 			StorageQuota struct {
-				Limit string `json:"limit"`
-				Usage string `json:"usage"`
+				Limit             string `json:"limit"`
+				Usage             string `json:"usage"`
+				UsageInDrive      string `json:"usageInDrive"`
+				UsageInDriveTrash string `json:"usageInDriveTrash"`
 			} `json:"storageQuota"`
 		}
 
@@ -391,13 +414,18 @@ func (p *GoogleDriveProvider) getQuota(ctx context.Context) (int64, int64, error
 			return fmt.Errorf("failed parsing about quota response: %w", err)
 		}
 
-		var limitBytes int64
+		var limitBytes, usageBytes, inDriveBytes, trashBytes int64
 		if aboutResp.StorageQuota.Limit != "" {
 			limitBytes, _ = strconv.ParseInt(aboutResp.StorageQuota.Limit, 10, 64)
 		}
-		var usageBytes int64
 		if aboutResp.StorageQuota.Usage != "" {
 			usageBytes, _ = strconv.ParseInt(aboutResp.StorageQuota.Usage, 10, 64)
+		}
+		if aboutResp.StorageQuota.UsageInDrive != "" {
+			inDriveBytes, _ = strconv.ParseInt(aboutResp.StorageQuota.UsageInDrive, 10, 64)
+		}
+		if aboutResp.StorageQuota.UsageInDriveTrash != "" {
+			trashBytes, _ = strconv.ParseInt(aboutResp.StorageQuota.UsageInDriveTrash, 10, 64)
 		}
 
 		if limitBytes > 0 {
@@ -414,6 +442,20 @@ func (p *GoogleDriveProvider) getQuota(ctx context.Context) (int64, int64, error
 				avail = 0
 			}
 		}
+
+		if inDriveBytes == 0 && usageBytes > 0 {
+			inDriveBytes = usageBytes - trashBytes
+			if inDriveBytes < 0 {
+				inDriveBytes = 0
+			}
+		}
+
+		details = DriveQuotaDetails{
+			Limit:             total,
+			Usage:             usageBytes,
+			UsageInDrive:      inDriveBytes,
+			UsageInDriveTrash: trashBytes,
+		}
 		return nil
 	})
 
@@ -424,6 +466,7 @@ func (p *GoogleDriveProvider) getQuota(ctx context.Context) (int64, int64, error
 	p.mu.Lock()
 	p.cachedQuotaTotal = total
 	p.cachedQuotaAvail = avail
+	p.cachedQuotaDetails = details
 	p.quotaCachedAt = time.Now().UTC()
 	p.mu.Unlock()
 

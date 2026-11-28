@@ -11,15 +11,37 @@ import (
 	"github.com/bwithraju/clouddump/backend/internal/database"
 )
 
-// PoolStats provides aggregated metrics across all registered storage nodes.
+// FilePoolUsage summarizes CloudDump pool chunk usage for a single stored file.
+type FilePoolUsage struct {
+	FileID     string `json:"file_id"`
+	Filename   string `json:"filename"`
+	Status     string `json:"status"`
+	FileSize   int64  `json:"file_size"`
+	ChunkBytes int64  `json:"chunk_bytes"`
+	ChunkCount int    `json:"chunk_count"`
+}
+
+// PoolStats provides aggregated metrics across all registered storage nodes,
+// strictly separating CloudDump Pool usage from Personal Google Drive usage.
 type PoolStats struct {
-	TotalCapacity     int64       `json:"total_capacity"`
-	UsedCapacity      int64       `json:"used_capacity"`
-	AvailableCapacity int64       `json:"available_capacity"`
-	NodeCount         int         `json:"node_count"`
-	OnlineNodes       int         `json:"online_nodes"`
-	OfflineNodes      int         `json:"offline_nodes"`
-	Nodes             []NodeStats `json:"nodes"`
+	TotalCapacity       int64           `json:"total_capacity"`
+	UsedCapacity        int64           `json:"used_capacity"`
+	AvailableCapacity   int64           `json:"available_capacity"`
+	NodeCount           int             `json:"node_count"`
+	OnlineNodes         int             `json:"online_nodes"`
+	OfflineNodes        int             `json:"offline_nodes"`
+	Nodes               []NodeStats     `json:"nodes"`
+	PoolUsedBytes       int64           `json:"pool_used_bytes"`
+	PoolPercent         float64         `json:"pool_percent"`
+	OrphanedChunksCount int64           `json:"orphaned_chunks_count"`
+	OrphanedBytes       int64           `json:"orphaned_bytes"`
+	FileBreakdown       []FilePoolUsage `json:"file_breakdown,omitempty"`
+	DriveLimitBytes     int64           `json:"drive_limit_bytes"`
+	DriveTotalUsedBytes int64           `json:"drive_total_used_bytes"`
+	PersonalDriveBytes  int64           `json:"personal_drive_bytes"`
+	DriveTrashBytes     int64           `json:"drive_trash_bytes"`
+	DriveOtherBytes     int64           `json:"drive_other_bytes"`
+	DriveFreeBytes      int64           `json:"drive_free_bytes"`
 }
 
 // StorageManager manages the logical storage pool, nodes, and capacity-aware chunk operations.

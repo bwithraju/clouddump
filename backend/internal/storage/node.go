@@ -41,6 +41,13 @@ type NodeStats struct {
 	Status            NodeStatus `json:"status"`
 	LastHealthCheck   time.Time  `json:"last_health_check"`
 	ChunksCount       int64      `json:"chunks_count"`
+	PoolUsedBytes     int64      `json:"pool_used_bytes"`
+	DriveLimitBytes   int64      `json:"drive_limit_bytes"`
+	DriveUsedBytes    int64      `json:"drive_used_bytes"`
+	PersonalUsedBytes int64      `json:"personal_used_bytes"`
+	DriveTrashBytes   int64      `json:"drive_trash_bytes"`
+	DriveOtherBytes   int64      `json:"drive_other_bytes"`
+	DriveFreeBytes    int64      `json:"drive_free_bytes"`
 }
 
 // StorageNode encapsulates a StorageProvider with node-level metadata, capacity tracking, and status.

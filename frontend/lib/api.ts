@@ -71,6 +71,22 @@ export interface NodeStats {
   status: "ONLINE" | "OFFLINE" | "DEGRADED" | string;
   last_health_check: string;
   chunks_count?: number;
+  pool_used_bytes?: number;
+  drive_limit_bytes?: number;
+  drive_used_bytes?: number;
+  personal_used_bytes?: number;
+  drive_trash_bytes?: number;
+  drive_other_bytes?: number;
+  drive_free_bytes?: number;
+}
+
+export interface FilePoolUsage {
+  file_id: string;
+  filename: string;
+  status: string;
+  file_size: number;
+  chunk_bytes: number;
+  chunk_count: number;
 }
 
 export interface PoolStats {
@@ -81,6 +97,17 @@ export interface PoolStats {
   online_nodes: number;
   offline_nodes: number;
   nodes: NodeStats[];
+  pool_used_bytes?: number;
+  pool_percent?: number;
+  orphaned_chunks_count?: number;
+  orphaned_bytes?: number;
+  file_breakdown?: FilePoolUsage[];
+  drive_limit_bytes?: number;
+  drive_total_used_bytes?: number;
+  personal_drive_bytes?: number;
+  drive_trash_bytes?: number;
+  drive_other_bytes?: number;
+  drive_free_bytes?: number;
 }
 
 export interface SessionSummary {
