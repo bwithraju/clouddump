@@ -7,7 +7,13 @@ export function useFiles() {
   return useQuery<FileRecord[], Error>({
     queryKey: ["files"],
     queryFn: fetchFiles,
-    refetchInterval: 5000,
+    refetchInterval: (query) => {
+      const files = query.state.data;
+      if (files?.some((f) => f.status === "DELETING")) {
+        return 1000;
+      }
+      return 5000;
+    },
   });
 }
 
@@ -16,7 +22,11 @@ export function useFileDetails(id: string) {
     queryKey: ["file", id],
     queryFn: () => fetchFileDetails(id),
     enabled: Boolean(id),
-    refetchInterval: (query) => (query.state.error ? false : 5000),
+    refetchInterval: (query) => {
+      if (query.state.error) return false;
+      if (query.state.data?.file?.status === "DELETING") return 1000;
+      return 5000;
+    },
     retry: (failureCount, error) => {
       if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
         return false;

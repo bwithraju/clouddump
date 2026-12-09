@@ -29,6 +29,13 @@ type StorageNodeRecord struct {
 	UpdatedAt         time.Time `json:"updated_at" db:"updated_at"`
 }
 
+// DeletionProgress tracks real-time chunk purge progress for a file being deleted.
+type DeletionProgress struct {
+	DeletedChunks int `json:"deleted_chunks"`
+	TotalChunks   int `json:"total_chunks"`
+	Percent       int `json:"percent"`
+}
+
 // FileRecord represents a file metadata entry persisted in PostgreSQL.
 type FileRecord struct {
 	ID           string    `json:"id" db:"id"`
@@ -40,9 +47,10 @@ type FileRecord struct {
 	TotalChunks  int       `json:"total_chunks" db:"total_chunks"`
 	Status       string    `json:"status" db:"status"`
 	Checksum     string    `json:"checksum,omitempty" db:"checksum"`
-	ErrorMessage      string    `json:"error_message,omitempty" db:"error_message"`
-	ReplicaCount      int       `json:"replica_count" db:"-"`
-	ReplicationStatus string    `json:"replication_status,omitempty" db:"-"`
+	ErrorMessage      string            `json:"error_message,omitempty" db:"error_message"`
+	ReplicaCount      int               `json:"replica_count" db:"-"`
+	ReplicationStatus string            `json:"replication_status,omitempty" db:"-"`
+	DeletionProgress  *DeletionProgress `json:"deletion_progress,omitempty" db:"-"`
 	CreatedAt         time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at" db:"updated_at"`
 }

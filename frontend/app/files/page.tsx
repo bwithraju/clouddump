@@ -32,6 +32,7 @@ import { useQuickAccess, usePinQuickAccess, useUnpinQuickAccess } from "@/hooks/
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBytes, formatCount, formatDate } from "@/lib/utils";
 import { DownloadButton } from "@/components/download-button";
@@ -185,6 +186,46 @@ function FileManagerContent() {
         </div>
       )}
 
+      {/* Active File Deletion Progress Banner */}
+      {(() => {
+        const activeDeleting = (files || []).filter(
+          (f) => f.status === "DELETING" || deletingId === f.id
+        );
+        if (activeDeleting.length === 0) return null;
+        return (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-4 space-y-3 shadow-xs">
+            <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
+              <Loader2 className="h-4 w-4 animate-spin text-amber-600 shrink-0" />
+              <span>
+                {`Deleting ${activeDeleting.length} ${activeDeleting.length === 1 ? "file" : "files"} from storage pool…`}
+              </span>
+            </div>
+            <div className="space-y-2.5">
+              {activeDeleting.map((df) => {
+                const deletedChunks = df.deletion_progress?.deleted_chunks ?? 0;
+                const totalChunks = df.deletion_progress?.total_chunks ?? df.total_chunks ?? 0;
+                const pct =
+                  df.deletion_progress?.percent ??
+                  (totalChunks > 0 ? Math.round((deletedChunks / totalChunks) * 100) : 0);
+                return (
+                  <div key={df.id} className="rounded-lg border border-amber-200/80 bg-white/80 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-900 truncate">{df.filename}</span>
+                      <span className="font-mono text-[11px] font-semibold text-amber-800 shrink-0">
+                        {totalChunks > 0
+                          ? `Purging ${deletedChunks}/${totalChunks} chunks (${pct}%)`
+                          : "Purging chunks…"}
+                      </span>
+                    </div>
+                    <Progress value={pct} className="h-2 bg-amber-100" />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Success Notification */}
       {successMsg && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs text-emerald-900 flex items-center gap-2 shadow-xs">
@@ -334,11 +375,26 @@ function FileManagerContent() {
                   </TableCell>
                   <TableCell className="px-2.5 whitespace-nowrap">
                     <div className="flex items-center gap-1.5 flex-nowrap">
-                      {file.status === "DELETING" ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200 shrink-0">
-                          <Loader2 className="h-3 w-3 animate-spin text-amber-600 shrink-0" />
-                          <span>Deleting...</span>
-                        </span>
+                      {file.status === "DELETING" || deletingId === file.id ? (
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200 shrink-0">
+                            <Loader2 className="h-3 w-3 animate-spin text-amber-600 shrink-0" />
+                            <span>
+                              {(() => {
+                                const d = file.deletion_progress?.deleted_chunks ?? 0;
+                                const t = file.deletion_progress?.total_chunks ?? file.total_chunks ?? 0;
+                                const p = file.deletion_progress?.percent ?? 0;
+                                return t > 0 ? `Deleting ${d}/${t} (${p}%)` : "Deleting...";
+                              })()}
+                            </span>
+                          </span>
+                          <div className="w-20 hidden sm:block">
+                            <Progress
+                              value={file.deletion_progress?.percent ?? 0}
+                              className="h-1.5 bg-amber-100"
+                            />
+                          </div>
+                        </div>
                       ) : file.status === "DELETION_FAILED" ? (
                         <span
                           className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 border border-rose-200 cursor-help shrink-0"
@@ -463,10 +519,14 @@ function FileManagerContent() {
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gray-50 border border-gray-100">
                   {getFileIcon(file.filename)}
                 </div>
-                {file.status === "DELETING" ? (
+                {file.status === "DELETING" || deletingId === file.id ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 border border-amber-200">
                     <Loader2 className="h-2.5 w-2.5 animate-spin text-amber-600 shrink-0" />
-                    <span>Deleting</span>
+                    <span>
+                      {file.deletion_progress
+                        ? `${file.deletion_progress.percent}%`
+                        : "Deleting"}
+                    </span>
                   </span>
                 ) : file.status === "DELETION_FAILED" ? (
                   <span

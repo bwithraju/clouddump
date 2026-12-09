@@ -21,6 +21,7 @@ import { useFileDetails, useDeleteFile } from "@/hooks/use-files";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button, getButtonClassName } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBytes, formatCount, formatDate, formatExactBytes } from "@/lib/utils";
 import { DownloadButton } from "@/components/download-button";
@@ -242,8 +243,22 @@ export default function FileDetailsPage() {
       {file.status === "DELETING" && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-4 flex items-start gap-3 text-amber-900 shadow-xs">
           <Loader2 className="h-5 w-5 text-amber-600 animate-spin shrink-0 mt-0.5" />
-          <div className="space-y-1 text-xs">
-            <div className="font-semibold">File Deletion in Progress</div>
+          <div className="space-y-2 text-xs flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold">File Deletion in Progress</div>
+              <span className="font-mono font-semibold text-amber-800">
+                {(() => {
+                  const d = file.deletion_progress?.deleted_chunks ?? 0;
+                  const t = file.deletion_progress?.total_chunks ?? file.total_chunks ?? 0;
+                  const p = file.deletion_progress?.percent ?? 0;
+                  return t > 0 ? `Purging ${d}/${t} chunks (${p}%)` : "Purging chunks…";
+                })()}
+              </span>
+            </div>
+            <Progress
+              value={file.deletion_progress?.percent ?? 0}
+              className="h-2 bg-amber-100"
+            />
             <p className="text-amber-800/90">
               Background deletion workers are purging chunks across registered storage nodes with exponential backoff and timeout safeguards. The file will transition to DELETED once all targets are cleared.
             </p>

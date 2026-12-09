@@ -33,6 +33,11 @@ export interface FileRecord {
   error_message?: string;
   replica_count?: number;
   replication_status?: "NONE" | "PARTIAL" | "REPLICATED" | string;
+  deletion_progress?: {
+    deleted_chunks: number;
+    total_chunks: number;
+    percent: number;
+  };
   created_at: string;
   updated_at: string;
 }

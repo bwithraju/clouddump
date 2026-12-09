@@ -309,6 +309,20 @@ func (h *FileHandler) List(w http.ResponseWriter, r *http.Request) {
 			} else {
 				f.ReplicationStatus = "REPLICATED"
 			}
+			if f.Status == string(chunks.FileStatusDeleting) {
+				if h.deletionWorker != nil {
+					if dp := h.deletionWorker.GetDeletionProgress(f.ID); dp != nil {
+						f.DeletionProgress = dp
+					}
+				}
+				if f.DeletionProgress == nil {
+					f.DeletionProgress = &database.DeletionProgress{
+						DeletedChunks: 0,
+						TotalChunks:   f.TotalChunks,
+						Percent:       0,
+					}
+				}
+			}
 		}
 	}
 
@@ -371,6 +385,21 @@ func (h *FileHandler) GetDetails(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if file.Status == string(chunks.FileStatusDeleting) {
+		if h.deletionWorker != nil {
+			if dp := h.deletionWorker.GetDeletionProgress(file.ID); dp != nil {
+				file.DeletionProgress = dp
+			}
+		}
+		if file.DeletionProgress == nil {
+			file.DeletionProgress = &database.DeletionProgress{
+				DeletedChunks: 0,
+				TotalChunks:   file.TotalChunks,
+				Percent:       0,
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -418,16 +447,31 @@ func (h *FileHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var dp *database.DeletionProgress
+	if file.Status == string(chunks.FileStatusDeleting) {
+		if h.deletionWorker != nil {
+			dp = h.deletionWorker.GetDeletionProgress(file.ID)
+		}
+		if dp == nil {
+			dp = &database.DeletionProgress{
+				DeletedChunks: 0,
+				TotalChunks:   file.TotalChunks,
+				Percent:       0,
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"id":            file.ID,
-		"filename":      file.Filename,
-		"size":          file.Size,
-		"status":        file.Status,
-		"error_message": file.ErrorMessage,
-		"total_chunks":  file.TotalChunks,
-		"updated_at":    file.UpdatedAt,
+		"id":                file.ID,
+		"filename":          file.Filename,
+		"size":              file.Size,
+		"status":            file.Status,
+		"error_message":     file.ErrorMessage,
+		"total_chunks":      file.TotalChunks,
+		"deletion_progress": dp,
+		"updated_at":        file.UpdatedAt,
 	})
 }
 
@@ -614,7 +658,7 @@ func (h *FileHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			"id":       fileID,
 			"filename": file.Filename,
 		})
-	case <-time.After(5 * time.Second):
+	case <-time.After(500 * time.Millisecond):
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{

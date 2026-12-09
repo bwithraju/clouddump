@@ -658,19 +658,41 @@ export default function DashboardPage() {
                       </TableCell>
                       <TableCell className="px-3 whitespace-nowrap">
                         <div className="flex items-center gap-2">
-                          <Badge
-                            variant={
-                              file.status === "COMPLETED"
-                                ? "success"
-                                : file.status === "UPLOADING"
-                                ? "warning"
-                                : file.status === "DEGRADED"
-                                ? "warning"
-                                : "destructive"
-                            }
-                          >
-                            {file.status}
-                          </Badge>
+                          {file.status === "DELETING" || deletingId === file.id ? (
+                            <div className="flex items-center gap-2">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200">
+                                <Loader2 className="h-3 w-3 animate-spin text-amber-600 shrink-0" />
+                                <span>
+                                  {(() => {
+                                    const d = file.deletion_progress?.deleted_chunks ?? 0;
+                                    const t = file.deletion_progress?.total_chunks ?? file.total_chunks ?? 0;
+                                    const p = file.deletion_progress?.percent ?? 0;
+                                    return t > 0 ? `Deleting ${d}/${t} (${p}%)` : "Deleting...";
+                                  })()}
+                                </span>
+                              </span>
+                              <div className="w-16 hidden sm:block">
+                                <Progress
+                                  value={file.deletion_progress?.percent ?? 0}
+                                  className="h-1.5 bg-amber-100"
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <Badge
+                              variant={
+                                file.status === "COMPLETED"
+                                  ? "success"
+                                  : file.status === "UPLOADING"
+                                  ? "warning"
+                                  : file.status === "DEGRADED"
+                                  ? "warning"
+                                  : "destructive"
+                              }
+                            >
+                              {file.status}
+                            </Badge>
+                          )}
                           <span className="text-xs text-gray-400 font-mono">
                             {`${file.total_chunks} ${file.total_chunks === 1 ? "chunk" : "chunks"}`}
                           </span>

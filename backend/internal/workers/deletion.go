@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bwithraju/clouddump/backend/internal/chunks"
@@ -22,6 +23,8 @@ type DeletionWorker struct {
 	concurrency        int
 	deleteChunkTimeout time.Duration
 	maxRetries         int
+	progressMu         sync.RWMutex
+	progress           map[string]*database.DeletionProgress
 }
 
 // NewDeletionWorker constructs a new DeletionWorker.
@@ -35,7 +38,55 @@ func NewDeletionWorker(mgr *storage.StorageManager, repo database.Repository, co
 		concurrency:        concurrency,
 		deleteChunkTimeout: 15 * time.Second,
 		maxRetries:         3,
+		progress:           make(map[string]*database.DeletionProgress),
 	}
+}
+
+func (w *DeletionWorker) setProgress(fileID string, deleted, total int) {
+	if w == nil || fileID == "" {
+		return
+	}
+	pct := 0
+	if total > 0 {
+		pct = int(float64(deleted) / float64(total) * 100.0)
+		if pct > 100 {
+			pct = 100
+		}
+	}
+	w.progressMu.Lock()
+	if w.progress == nil {
+		w.progress = make(map[string]*database.DeletionProgress)
+	}
+	w.progress[fileID] = &database.DeletionProgress{
+		DeletedChunks: deleted,
+		TotalChunks:   total,
+		Percent:       pct,
+	}
+	w.progressMu.Unlock()
+}
+
+func (w *DeletionWorker) clearProgress(fileID string) {
+	if w == nil || fileID == "" {
+		return
+	}
+	w.progressMu.Lock()
+	delete(w.progress, fileID)
+	w.progressMu.Unlock()
+}
+
+// GetDeletionProgress returns a snapshot of active deletion progress for a file, if tracked.
+func (w *DeletionWorker) GetDeletionProgress(fileID string) *database.DeletionProgress {
+	if w == nil || fileID == "" {
+		return nil
+	}
+	w.progressMu.RLock()
+	defer w.progressMu.RUnlock()
+	p, ok := w.progress[fileID]
+	if !ok || p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
 }
 
 type chunkDeleteItem struct {
@@ -107,11 +158,13 @@ func (w *DeletionWorker) DeleteFile(ctx context.Context, fileID string) error {
 	}
 
 	// Delete chunks concurrently across nodes with worker pool
+	w.setProgress(fileID, 0, len(targets))
 	var (
-		itemChan = make(chan chunkDeleteItem, len(targets))
-		errMu    sync.Mutex
-		errs     []error
-		wg       sync.WaitGroup
+		itemChan     = make(chan chunkDeleteItem, len(targets))
+		errMu        sync.Mutex
+		errs         []error
+		wg           sync.WaitGroup
+		deletedCount atomic.Int64
 	)
 
 	for _, item := range targets {
@@ -136,6 +189,9 @@ func (w *DeletionWorker) DeleteFile(ctx context.Context, fileID string) error {
 					errMu.Lock()
 					errs = append(errs, fmt.Errorf("chunk %s on node %s: %w", item.chunkID, item.nodeID, dErr))
 					errMu.Unlock()
+				} else {
+					done := int(deletedCount.Add(1))
+					w.setProgress(fileID, done, len(targets))
 				}
 			}
 		}()
@@ -145,6 +201,7 @@ func (w *DeletionWorker) DeleteFile(ctx context.Context, fileID string) error {
 
 	// If any chunk deletions failed after all retry attempts, surface the error and mark DELETION_FAILED
 	if len(errs) > 0 {
+		w.clearProgress(fileID)
 		errMsg := fmt.Sprintf("failed deleting %d/%d chunk target(s) from storage: %v", len(errs), len(targets), errs[0])
 		_ = w.repo.Files().UpdateFileError(ctx, fileID, string(chunks.FileStatusDeletionFailed), errMsg)
 		log.Printf("[DeletionWorker] File %s deletion failed: %s", fileID, errMsg)
@@ -153,6 +210,7 @@ func (w *DeletionWorker) DeleteFile(ctx context.Context, fileID string) error {
 
 	// All chunks successfully removed from storage providers; remove chunk records from database
 	if err := w.repo.Chunks().DeleteChunksByFile(ctx, fileID); err != nil {
+		w.clearProgress(fileID)
 		errMsg := fmt.Sprintf("failed deleting chunk records from database: %v", err)
 		_ = w.repo.Files().UpdateFileError(ctx, fileID, string(chunks.FileStatusDeletionFailed), errMsg)
 		return errors.New(errMsg)
@@ -160,8 +218,10 @@ func (w *DeletionWorker) DeleteFile(ctx context.Context, fileID string) error {
 
 	// Move file status to DELETED
 	if err := w.repo.Files().UpdateFileStatus(ctx, fileID, string(chunks.FileStatusDeleted)); err != nil {
+		w.clearProgress(fileID)
 		return fmt.Errorf("failed moving file status to DELETED: %w", err)
 	}
+	w.clearProgress(fileID)
 
 	log.Printf("[DeletionWorker] File %s (%s, %d bytes) successfully deleted: %d chunks removed from storage nodes, moved to DELETED",
 		fileID, file.Filename, file.Size, len(chunkRecords))
