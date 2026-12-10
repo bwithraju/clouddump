@@ -5,7 +5,12 @@ set -e
 export PORT="${PORT:-8080}"
 export HOSTNAME="0.0.0.0"
 export ENVIRONMENT="${ENVIRONMENT:-production}"
-export FRONTEND_URL="${FRONTEND_URL:-https://clouddump.antideploy.app}"
+# Public domain: force clouddump.cv so Google OAuth redirect and post-login
+# redirects use the owned domain (Antideploy env values were not reaching the
+# backend, leaving the old antideploy.app redirect in the consent screen).
+export GOOGLE_REDIRECT_URI="https://clouddump.cv/api/oauth/google/callback"
+export GOOGLE_REDIRECT_URL="https://clouddump.cv/api/oauth/google/callback"
+export FRONTEND_URL="https://clouddump.cv"
 export ALLOWED_ORIGINS="${ALLOWED_ORIGINS:-https://clouddump.antideploy.app,http://localhost:3000}"
 export LOG_FORMAT="${LOG_FORMAT:-json}"
 export BACKEND_PORT="8081"
