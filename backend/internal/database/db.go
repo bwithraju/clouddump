@@ -4,9 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // Config holds PostgreSQL connection parameters.
@@ -19,7 +20,7 @@ type Config struct {
 	SSLMode  string
 }
 
-// ConnectionString formats the lib/pq PostgreSQL connection string.
+// ConnectionString formats the PostgreSQL connection string.
 func (c *Config) ConnectionString() string {
 	ssl := c.SSLMode
 	if ssl == "" {
@@ -29,9 +30,29 @@ func (c *Config) ConnectionString() string {
 		c.Host, c.Port, c.User, c.Password, c.DBName, ssl)
 }
 
+
+// withSimpleProtocol forces pgx to use the simple query protocol instead of
+// prepared statements. Managed Postgres poolers (PgBouncer in transaction
+// mode, e.g. Neon/Supabase poolers) route Parse and Bind to different server
+// connections, which breaks unnamed prepared statements with errors like
+// "bind message supplies 2 parameters, but prepared statement \"\" requires 1"
+// (SQLSTATE 08P01). Simple protocol avoids prepared statements entirely.
+func withSimpleProtocol(connStr string) string {
+	if strings.Contains(connStr, "prefer_simple_protocol") {
+		return connStr
+	}
+	if strings.Contains(connStr, "://") {
+		if strings.Contains(connStr, "?") {
+			return connStr + "&prefer_simple_protocol=true"
+		}
+		return connStr + "?prefer_simple_protocol=true"
+	}
+	return connStr + " prefer_simple_protocol=true"
+}
+
 // ConnectURL initializes a pooled PostgreSQL database connection from a connection string or URL.
 func ConnectURL(connStr string) (*sql.DB, error) {
-	db, err := sql.Open("postgres", connStr)
+	db, err := sql.Open("pgx", withSimpleProtocol(connStr))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open postgres connection: %w", err)
 	}
